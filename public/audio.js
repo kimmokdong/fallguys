@@ -34,7 +34,26 @@ export class GameAudio {
       return this.ready;
     } catch { /* 소리를 지원하지 않아도 게임은 계속한다. */ }
   }
-  play(kind) {
+  setMusicRate(rate) { this.music?.setRate(rate); }
+  // 충돌·착지에 얹는 짧은 잡음입니다. 한 번 만든 잡음을 걸러서 다시 씁니다.
+  thump(start, duration, frequency, level) {
+    const ctx = this.context;
+    if (!ctx.createBuffer || !ctx.createBiquadFilter) return;
+    if (!this.noise) {
+      this.noise = ctx.createBuffer(1, Math.floor(ctx.sampleRate * .4), ctx.sampleRate);
+      const data = this.noise.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+    }
+    const source = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
+    source.buffer = this.noise; filter.type = 'lowpass'; filter.frequency.setValueAtTime(frequency, start);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(60, frequency * .25), start + duration);
+    gain.gain.setValueAtTime(level, start); gain.gain.exponentialRampToValueAtTime(.0001, start + duration);
+    source.connect(filter); filter.connect(gain); gain.connect(this.master);
+    source.start(start, Math.random() * .2, duration + .02);
+    source.onended = () => { source.disconnect(); filter.disconnect(); gain.disconnect(); };
+  }
+  // pitch는 음높이 배율입니다. 연속 추월·체크포인트처럼 점점 올라가는 소리에 씁니다.
+  play(kind, pitch = 1) {
     const ctx = this.context;
     if (!this.enabled || !ctx || ctx.state !== 'running' || document.hidden) return;
     if (kind === 'hit' && performance.now() - this.lastHit < 220) return;
@@ -55,14 +74,25 @@ export class GameAudio {
       checkpoint: [[440, 550, .1, 'sine'], [660, 740, .16, 'sine']],
       finish: [[392, 392, .13, 'triangle'], [494, 494, .13, 'triangle'], [587, 784, .3, 'triangle']],
       count: [[440, 440, .1, 'sine']], go: [[660, 880, .23, 'triangle']],
+      punch: [[210, 42, .2, 'triangle']],
+      overtake: [[523, 698, .07, 'triangle'], [784, 1047, .12, 'triangle']],
+      lead: [[523, 523, .08, 'triangle'], [659, 659, .08, 'triangle'], [784, 784, .08, 'triangle'], [1047, 1319, .24, 'triangle']],
+      tick: [[880, 880, .05, 'sine']], hurry: [[1175, 1175, .06, 'sine'], [1175, 1175, .06, 'sine']],
+      alarm: [[740, 740, .09, 'triangle'], [988, 988, .14, 'triangle']],
     }[kind];
     if (!notes) return;
     let start = ctx.currentTime;
-    for (const [from, to, duration, type] of notes) {
+    if (kind === 'punch') this.thump(start, .22, 1400, .5);
+    else if (kind === 'hit') this.thump(start, .12, 900, .26);
+    else if (kind === 'land') this.thump(start, .08, 500, .12);
+    else if (kind === 'out') this.thump(start, .3, 700, .3);
+    const level = { skid: .035, belt: .07, tick: .13, hurry: .16 }[kind] ?? .22;
+    for (const [low, high, duration, type] of notes) {
+      const from = low * pitch, to = high * pitch;
       const oscillator = ctx.createOscillator(), gain = ctx.createGain();
       oscillator.type = type; oscillator.frequency.setValueAtTime(from, start);
       oscillator.frequency.exponentialRampToValueAtTime(to, start + duration);
-      gain.gain.setValueAtTime(.0001, start); gain.gain.exponentialRampToValueAtTime(kind==='skid'?.035:kind==='belt'?.07:.22, start + .008);
+      gain.gain.setValueAtTime(.0001, start); gain.gain.exponentialRampToValueAtTime(level, start + .008);
       gain.gain.exponentialRampToValueAtTime(.0001, start + duration);
       oscillator.connect(gain); gain.connect(this.master);
       oscillator.start(start); oscillator.stop(start + duration + .02);

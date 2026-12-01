@@ -238,3 +238,38 @@ dialog{max-height:calc(100dvh - 2 * var(--screen-gap))}
 .player-card.team-card,.self-card.team-card{background:color-mix(in srgb,var(--team-color) 26%,#e5ddc7);border-color:color-mix(in srgb,var(--team-color) 55%,#b3b598);border-top-color:var(--team-color)}
 .result-tile.team-card .result-front{background:color-mix(in srgb,var(--team-color) 30%,#e5ddc7)!important;border-color:var(--team-color)}
 .result-tile.team-card.winner .result-front{border-color:#f0c157}
+
+/* 타격감 연출: 추월·경고 팝업, 피격 번쩍임, 속도선, 막판 타이머. 동작 줄이기 설정에서는 움직임 없이 글자만 보입니다. */
+.fx-pop{position:absolute;top:31%;left:50%;transform:translate(-50%,-50%);pointer-events:none;opacity:0;white-space:nowrap;font-family:'Trebuchet MS',sans-serif;font-weight:900;font-size:clamp(26px,3.8vw,54px);letter-spacing:1px;color:#f4e8c9;text-shadow:0 3px 0 #294432,0 6px 22px #203b3066}
+.fx-pop.show{opacity:1;animation:fx-pop 1.3s cubic-bezier(.2,.9,.3,1) both}
+.fx-pop.up{color:#8ff0cf}.fx-pop.lead{color:#ffd76a;text-shadow:0 3px 0 #7a5522,0 0 26px #ffcf5488}.fx-pop.warn{color:#ffb38a;text-shadow:0 3px 0 #7a3317,0 6px 22px #203b3066}.fx-pop.out{color:#d7dcc2}.fx-pop.flag{font-size:clamp(20px,2.6vw,36px)}
+@keyframes fx-pop{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}14%{opacity:1;transform:translate(-50%,-50%) scale(1.18)}26%{transform:translate(-50%,-50%) scale(1)}78%{opacity:1;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(-50%,-95%) scale(.96)}}
+.hit-flash{position:absolute;inset:0;pointer-events:none;opacity:0;background:radial-gradient(ellipse at center,#b85c3700 42%,#b85c37d9 100%)}
+.hit-flash.show{animation:fx-flash .38s ease-out both}
+@keyframes fx-flash{from{opacity:var(--power,.6)}to{opacity:0}}
+.speed-lines{display:none;position:absolute;inset:-50%;pointer-events:none;opacity:var(--rush,0);background:repeating-conic-gradient(from 0deg at 50% 52%,#fff0 0deg 4.6deg,#ffffff8c 5deg,#fff0 5.5deg 6deg);-webkit-mask-image:radial-gradient(ellipse at 50% 52%,#0000 17%,#000 44%);mask-image:radial-gradient(ellipse at 50% 52%,#0000 17%,#000 44%)}
+.rushing .speed-lines{display:block;animation:fx-rush .14s steps(3) infinite}
+@keyframes fx-rush{to{transform:rotate(6deg)}}
+.game-timer.urgent{background:#b85c37;box-shadow:0 4px 0 #6d3520}.game-timer.urgent span{color:#f4e8c9}
+#game-timer,#my-rank{transform-origin:center}#game-timer{display:inline-block}
+#game-timer.beat{animation:fx-beat .32s ease-out}
+@keyframes fx-beat{0%{transform:scale(1.28)}100%{transform:scale(1)}}
+.race-ranking.lead{border-color:#c5a15a;box-shadow:0 0 0 3px #c5a15a,3px 4px 0 #283f3120}.race-ranking.lead>strong{color:#a47739}
+#my-rank{transform-origin:left center}
+#my-rank.bump{animation:fx-bump .45s cubic-bezier(.2,.9,.3,1)}
+#my-rank.drop{animation:fx-drop .4s ease-out}
+@keyframes fx-bump{0%{transform:scale(1.45);color:#2f9e78}100%{transform:scale(1)}}
+@keyframes fx-drop{0%,100%{transform:translateX(0)}25%{transform:translateX(-5px);color:#b85c37}75%{transform:translateX(4px)}}
+.round-objective.urgent{background:#b85c37f2;animation:fx-urge .7s ease-in-out infinite alternate}
+@keyframes fx-urge{to{transform:translateX(-50%) scale(1.07)}}
+
+/* 돌발 규칙 룰렛: 출발 전 3초 동안 뽑는 과정을 보여 주고, 경기 중에는 맵 이름 아래에 작게 남깁니다. */
+.mutator-roulette{position:absolute;z-index:13;top:27%;left:50%;transform:translate(-50%,-50%);min-width:min(420px,calc(100% - 40px));padding:18px 30px 20px;border-radius:26px;background:#294432f5;border:3px solid #c5a15a;color:#f4e8c9;text-align:center;box-shadow:0 12px 34px #203b3055;pointer-events:none}
+.mutator-roulette small{display:block;font-size:12px;letter-spacing:1.5px;color:#d7dcc2}
+.mutator-roulette strong{display:block;margin-top:6px;font-family:'Trebuchet MS',sans-serif;font-weight:900;font-size:clamp(30px,4.6vw,56px);white-space:nowrap}
+.mutator-roulette p{margin:8px 0 0;min-height:1.4em;font-size:clamp(12px,1.3vw,16px);color:#eee5cf}
+.mutator-roulette.settled{border-color:#ffd76a;animation:fx-settle .5s cubic-bezier(.2,.9,.3,1)}
+.mutator-roulette.settled strong{color:#ffd76a}
+@keyframes fx-settle{0%{transform:translate(-50%,-50%) scale(1.22)}100%{transform:translate(-50%,-50%) scale(1)}}
+.game-mutator{display:inline-block;margin-top:7px;padding:3px 9px;border-radius:10px;background:#294432;color:#ffd76a;font-style:normal;font-weight:800;font-size:12px}
+.game-mutator[hidden],.mutator-roulette[hidden]{display:none}

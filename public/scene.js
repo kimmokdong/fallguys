@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { createCourse, MAPS, SIGNALS, obstaclePose, platformTiming, platformPose, supportAt, conveyorVelocity, floodLevel } from './world.js';
 import { CHARACTERS, COLORS, TEAMS } from './catalog.js';
 import { AutoGraphics, GRAPHICS_LEVELS, renderPixelRatio } from './graphics.js';
+import { Particles } from './fx.js';
+import { playerEvents, rushFactor, Shake } from './juice.js';
+import { mutatorScale } from './mutators.js';
 
 const WHITE = '#d9d2bc', INK = '#293b32', GOLD = '#c5a15a';
 const CAMP = { floor: '#638364', wood: '#785b40', edge: '#344839', trim: '#bba477', hazard: '#b85c37', helper: '#c5a15a', trees: '#3c654e' };
@@ -50,6 +53,11 @@ export class GameScene {
     this.beltMatrix = new THREE.Object3D();
     this.contactMaterial = new THREE.MeshBasicMaterial({color: INK, transparent: true, opacity: .24, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1});
     this.desiredCamera = new THREE.Vector3();
+    // 타격감 연출: 흔들림은 따라가는 위치(cameraBase)에 더하기만 해서 누적되지 않습니다.
+    this.cameraBase = new THREE.Vector3();
+    this.shake = new Shake();
+    this.fxMaterial = new THREE.MeshBasicMaterial({ toneMapped: false });
+    this.rush = 0; this.hitStopUntil = 0; this.calm = false;
     this.scene.add(new THREE.HemisphereLight('#dce5da', '#55605b', 1.6));
     this.sun = new THREE.DirectionalLight('#f0dfc3', 2.25);
     this.sun.position.set(-12, 24, 13);
@@ -418,6 +426,7 @@ export class GameScene {
     this.flood = null;
     this.springEffects = new Map();
     this.iceTrail = null;
+    this.particles = null;
     this.course = null;
   }
 
@@ -468,7 +477,7 @@ export class GameScene {
   }
 
   setMode(mode, options = {}) {
-    if (this.mode === mode && mode === 'race' && this.mapId === options.mapId && this.rule === options.rule && !options.reset) {
+    if (this.mode === mode && mode === 'race' && this.mapId === options.mapId && this.rule === options.rule && this.mutator === options.mutator && !options.reset) {
       this.playerId = options.playerId ?? this.playerId;
       return;
     }
@@ -478,9 +487,12 @@ export class GameScene {
     this.mode = mode;
     this.playerId = options.playerId;
     this.mapId = options.mapId; this.rule = options.rule;
+    // 거대 젤리 판에서는 서버의 몸 크기에 맞춰 캐릭터를 키웁니다.
+    this.mutator = options.mutator; this.avatarScale = mode === 'race' ? mutatorScale(options.mutator) : 1;
     this.cameraReady = false;
     this.camera.fov = mode === 'race' ? 48 : 40;
     this.camera.updateProjectionMatrix();
+    this.resetFx();
     if (mode === 'race') {
       this.course = createCourse(options.mapId || MAPS[0].id, options.rule, options.seed);
       const sky = this.course.colors?.sky || '#bec9fa';
@@ -591,6 +603,44 @@ export class GameScene {
   beginRound(startsAt) {
     this.followId = null; this.cameraReady = false;
     this.introStart = startsAt - 6000; this.introEnd = startsAt - 3000;
+    this.resetFx();
+  }
+
+  // 동작 줄이기 설정에서는 흔들림·멈칫·시야 확대를 끄고 조각 효과만 남깁니다.
+  resetFx() {
+    this.calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    this.shake.amount = 0; this.hitStopUntil = 0; this.rush = 0; this.fxEpoch = undefined;
+    this.setRush(0);
+  }
+
+  setRush(value) {
+    const step = Math.round(value * 20) / 20;
+    if (step === this.rushShown) return;
+    this.rushShown = step; this.onRush?.(step);
+  }
+
+  // 서버 상태가 바뀐 순간을 화면 효과로 옮깁니다. 판정은 건드리지 않습니다.
+  playEvents(rendered, previous, next) {
+    if (!this.particles || !rendered.current) return;
+    const own = rendered.id === (this.followId || this.playerId);
+    const near = own || Math.hypot(next.x - this.camera.position.x, next.z - this.camera.position.z) < 60;
+    const scale = (own ? 1 : .6) * (this.graphics.level ? 1 : .5);
+    for (const { type, power } of playerEvents(previous, next)) {
+      if (own && !this.calm) {
+        if (type === 'hit') { this.shake.add(.15 + power * .85); if (power >= .7) this.hitStopUntil = performance.now() + 70; }
+        else if (type === 'spring') this.shake.add(.25);
+        else if (type === 'land' && power > .55) this.shake.add(power * .35);
+        else if (type === 'out') this.shake.add(.8);
+      }
+      if (!near) continue;
+      const options = { scale, power };
+      if (type === 'hit') this.particles.emit('stars', next.x, next.y, next.z, options);
+      else if (type === 'land') this.particles.emit('dust', next.x, next.y, next.z, options);
+      else if (type === 'dive') this.particles.emit('dust', next.x, next.y, next.z, { ...options, drift: { x: -(next.vx || 0) * .15, z: -(next.vz || 0) * .15 } });
+      else if (type === 'spring' || type === 'respawn') this.particles.emit('ring', next.x, next.y, next.z, options);
+      else if (type === 'checkpoint' || type === 'finish') this.particles.emit('flag', next.x, next.y, next.z, { ...options, power: type === 'finish' ? 1 : .6 });
+      else if (type === 'out') this.particles.emit('pop', rendered.current.x, rendered.current.y, rendered.current.z, { ...options, color: COLORS.find(color => color.id === rendered.color)?.hex });
+    }
   }
 
   followPlayer(id) {
@@ -876,6 +926,8 @@ export class GameScene {
     this.iceTrail = new THREE.Group();
     for(let i=0;i<6;i++) for(const side of [-1,1]) this.box(this.iceTrail,'#a9cfca',[side*.3,.045,-i*.6],[.05*(1-i*.1),.012,.45]);
     this.batchLocalMeshes(this.iceTrail); this.iceTrail.visible=false; this.content.add(this.iceTrail);
+    this.particles = new Particles(this.geometries.box, this.fxMaterial);
+    this.content.add(this.particles.mesh);
     this.paintingCourse = false;
     this.batchStaticMeshes();
   }
@@ -925,12 +977,13 @@ export class GameScene {
       const name = this.playerLabel(player.name + (player.id === this.playerId ? ' · 나' : ''), player.id === this.playerId, team);
       name.position.y = new THREE.Box3().setFromObject(group).max.y + 0.55;
       group.add(name);
+      group.scale.setScalar(this.avatarScale);
       group.visible = false;
       this.content.add(group);
       const shadow = new THREE.Mesh(this.geometries.shadow, this.contactMaterial);
       shadow.rotation.x = -Math.PI / 2; shadow.renderOrder = -2; shadow.visible = false; this.content.add(shadow);
       const ring = new THREE.Mesh(this.geometries.teamRing, this.teamMaterials[player.team] || this.teamMaterials[0]);
-      ring.renderOrder = -1; ring.visible = false; this.content.add(ring);
+      ring.renderOrder = -1; ring.visible = false; ring.scale.setScalar(this.avatarScale); this.content.add(ring);
       this.players.set(player.id, { ...player, group, shadow, ring, label: name, current: null, target: existing?.target || null });
     }
   }
@@ -949,6 +1002,7 @@ export class GameScene {
         rendered.springAt = performance.now();
         if(player.springSource) this.springEffects.set(player.springSource, rendered.springAt);
       }
+      if (rendered.target && state.epoch === this.fxEpoch) this.playEvents(rendered, rendered.target, player);
       rendered.target = player;
       const floor=player.grounded? supportAt(this.course,player.x,player.z,state.time,player.y+.1):null;
       rendered.drift = floor?.type==='conveyor'?conveyorVelocity(floor):floor?.type==='rotating'?{x:(player.z-floor.z)*floor.speed,z:-(player.x-floor.x)*floor.speed}:null;
@@ -958,6 +1012,7 @@ export class GameScene {
         rendered.group.position.set(player.x, player.y, player.z);
       }
     }
+    this.fxEpoch = state.epoch;
   }
 
   setActive(active) {
@@ -1081,7 +1136,9 @@ export class GameScene {
         if(!!group.userData.faded!==faded) this.fadeLayer(group,faded);
         if(faded && group.userData.warning) { group.userData.warning.visible=false; group.userData.warningBar.visible=false; }
       }
-      const alpha = 1 - Math.exp(-16 * dt);
+      // 큰 충격 직후 아주 잠깐 화면 속 움직임을 멈춰 맞은 느낌을 줍니다. 서버 진행은 그대로입니다.
+      const stopped = now < this.hitStopUntil;
+      const alpha = stopped ? 0 : 1 - Math.exp(-16 * dt);
       for (const player of this.players.values()) {
         if (!player.target || !player.current || player.target.eliminated) { player.shadow.visible = false; player.ring.visible = false; continue; }
         const target = player.target, current = player.current;
@@ -1110,13 +1167,18 @@ export class GameScene {
         if (player.shadow.visible) {
           const ground = target.grounded ? { y: current.y } : own ? supportAt(this.course, current.x, current.z, serverTime, current.y + .1) : null;
           player.shadow.visible = !!ground && current.y - ground.y < 10;
-          if (ground) { player.shadow.position.set(current.x, ground.y + .035, current.z); player.shadow.scale.setScalar(1 / (1 + Math.max(0, current.y - ground.y) * .12)); }
+          if (ground) { player.shadow.position.set(current.x, ground.y + .035, current.z); player.shadow.scale.setScalar(this.avatarScale / (1 + Math.max(0, current.y - ground.y) * .12)); }
         }
         if (far && now - (player.poseAt || 0) < 100) continue;
         player.poseAt = now;
         const speed = Math.hypot(target.vx || 0, target.vz || 0);
         const skating = target.grounded && target.surface === 1 && speed > 1;
         const running = target.grounded && speed > 0.3 && !skating;
+        if (this.particles && !far && !target.finished) {
+          const rushing = own ? rushFactor(speed) : 0;
+          if (rushing > .15 && now - (player.sparkAt || 0) > 45) { player.sparkAt = now; this.particles.emit('spark', current.x, current.y + .6, current.z); }
+          else if (running && speed > 7 && now - (player.puffAt || 0) > (own ? 110 : 220)) { player.puffAt = now; this.particles.emit('puff', current.x, current.y, current.z); }
+        }
         const stride = running ? Math.sin(t * 13 + current.z * 0.2) * Math.min(speed / 9, 0.65) : 0;
         rig.leftFoot.position.z = 0.12 + stride * 0.27;
         rig.rightFoot.position.z = 0.12 - stride * 0.27;
@@ -1154,9 +1216,18 @@ export class GameScene {
         const point = local.current;
         const y = Math.max(-0.5, point.y);
         const desired = this.desiredCamera.set(point.x, y + 18, point.z - 15);
-        if (!this.cameraReady) { this.camera.position.copy(desired); this.cameraReady = true; }
-        this.camera.position.lerp(desired, 1 - Math.exp(-5 * dt));
+        if (!this.cameraReady) { this.cameraBase.copy(desired); this.cameraReady = true; }
+        if (!stopped) this.cameraBase.lerp(desired, 1 - Math.exp(-5 * dt));
+        const jolt = this.shake.step(dt, t);
+        this.camera.position.set(this.cameraBase.x + jolt.x, this.cameraBase.y + jolt.y, this.cameraBase.z);
         this.camera.lookAt(point.x, y + .8, point.z + 1);
+        // 부스터·내리막처럼 평소보다 빠를 때만 시야를 넓혀 속도감을 줍니다.
+        const moving = local.target && !local.target.finished && !local.target.eliminated && !this.calm;
+        const rush = moving ? rushFactor(Math.hypot(local.target.vx || 0, local.target.vz || 0)) : 0;
+        this.rush += (rush - this.rush) * (1 - Math.exp(-(rush > this.rush ? 7 : 3) * dt));
+        const fov = 48 + this.rush * 9;
+        if (Math.abs(fov - this.camera.fov) > .02) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
+        this.setRush(this.rush);
         this.sun.position.set(point.x - 16, 28, point.z + 13);
         this.sun.target.position.set(point.x, 0, point.z + 12);
         const next=this.course.checkpoints[(local.target?.checkpoint??-1)+1] || this.course.finish;
@@ -1170,11 +1241,12 @@ export class GameScene {
           });
         }
       }
+      this.particles?.update(dt);
       for (const player of this.players.values()) {
         const distance = this.camera.position.distanceTo(player.group.position);
         const own = player.id === this.playerId, watching = player.id === this.followId;
         const height = (own || watching ? 32 : 24) * 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * distance / Math.max(1, this.canvas.clientHeight);
-        player.label.scale.set(height * player.label.userData.aspect, height, 1);
+        player.label.scale.set(height * player.label.userData.aspect / this.avatarScale, height / this.avatarScale, 1);
         player.label.visible = own || watching || distance < 52;
       }
     }
@@ -1189,7 +1261,7 @@ export class GameScene {
     document.removeEventListener('visibilitychange', this.onVisibility);
     this.clearContent();
     for (const geometry of [...Object.values(this.geometries), ...Object.values(this.lowGeometries)]) geometry.dispose();
-    this.contactMaterial.dispose();
+    this.contactMaterial.dispose(); this.fxMaterial.dispose();
     for (const material of this.teamMaterials) material.dispose();
     for (const material of [...this.materials.values(), ...this.fadedMaterials.values()]) material.dispose();
     this.renderer.dispose();

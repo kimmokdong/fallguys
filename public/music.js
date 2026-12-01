@@ -16,6 +16,18 @@ export class GameMusic {
     this.failed = new Set();
     this.offset = 0;
     this.wanted = false;
+    this.rate = 1;
+  }
+
+  // 막판에 음악을 조금 빠르게 틉니다. 이어 듣기 위치는 실제로 재생한 길이로 계산합니다.
+  setRate(rate) {
+    if (rate === this.rate) return;
+    if (this.source) {
+      this.offset += (this.context.currentTime - this.startedAt) * this.rate;
+      this.startedAt = this.context.currentTime;
+      this.source.playbackRate?.setTargetAtTime(rate, this.context.currentTime, .25);
+    }
+    this.rate = rate;
   }
 
   setPlaying(wanted, preparing = false) {
@@ -23,7 +35,7 @@ export class GameMusic {
     this.wanted = wanted;
     this.preparing = preparing;
     if (!wanted && this.source) {
-      this.offset = (this.offset + this.context.currentTime - this.startedAt) % this.buffer.duration;
+      this.offset = (this.offset + (this.context.currentTime - this.startedAt) * this.rate) % this.buffer.duration;
       this.source.onended = null;
       this.source.stop();
       this.source.disconnect();
@@ -68,6 +80,7 @@ export class GameMusic {
       if (request.signal.aborted || !this.wanted || this.context.state !== 'running') return;
       const source = this.context.createBufferSource();
       source.buffer = this.buffer;
+      if (source.playbackRate) source.playbackRate.value = this.rate;
       source.connect(this.gain);
       source.onended = () => {
         if (this.source !== source) return;

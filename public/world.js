@@ -14,7 +14,11 @@ export const PHYSICS = Object.freeze({
   cushionBase: 10, cushionGain: 1.05, cushionMax: 25, cushionMaxSpeed: 28, bumperKnockback: 15, hazardKnockback: 10,
   survivalGrace: 3, survivalFloor: -3, raceFloor: -11, respawnGhost: .85, respawnHitCooldown: .8,
   substep: 1 / 90, maxDelta: .06, collisionPasses: 3,
+  // 돌발 규칙용 값입니다. 평소에는 꺼져 있습니다.
+  iceEverywhere: false, diveKnockback: 16,
 });
+// 돌발 규칙이 걸린 판은 코스가 자기 물리 값을 들고 있습니다.
+export const physicsOf = course => course?.physics || PHYSICS;
 const STABLE = Object.freeze({ active: true, remaining: Infinity, warning: false });
 const SLIDING = new Set(['bumper', 'log', 'slider']);
 const ROUND_HAZARDS = new Set(['bumper', 'pendulum', 'cushion']);
@@ -94,20 +98,20 @@ export function conveyorVelocity(platform) {
 }
 
 // 가속 패드는 패드 방향으로 낮게 튕겨 보내고, 옆 방향 속도는 일부만 남깁니다.
-function boost(player, pad) {
-  const power = pad.power || PHYSICS.boostPower, dx = pad.dirX || 0, dz = pad.dirZ ?? 1;
+function boost(player, pad, P) {
+  const power = pad.power || P.boostPower, dx = pad.dirX || 0, dz = pad.dirZ ?? 1;
   const along = player.vx * dx + player.vz * dz;
   player.vx = (player.vx - along * dx) * .3 + dx * power;
   player.vz = (player.vz - along * dz) * .3 + dz * power;
-  player.vy = pad.lift ?? PHYSICS.boostLift; player.bounceCooldown = .6;
-  spring(player, pad, 3);
+  player.vy = pad.lift ?? P.boostLift; player.bounceCooldown = .6;
+  spring(player, pad, 3, P);
 }
 
-function spring(player, source, kind) {
+function spring(player, source, kind, P = PHYSICS) {
   player.springCount = ((player.springCount || 0) + 1) & 65535;
   player.springSource = source.id;
   player.springKind = kind;
-  player.springControl = PHYSICS.springControl;
+  player.springControl = P.springControl;
   player.grounded = false; player.coyoteTime = 0; player.jumpBuffer = 0;
 }
 
@@ -184,7 +188,7 @@ function triggerFakeTile(player, platform, course, timeSeconds) {
 
 export function stepPlayer(player, input = {}, course, timeSeconds, delta, settle = true) {
   if (player.finished || player.eliminated) return;
-  const P = PHYSICS;
+  const P = physicsOf(course);
   const dt = clamp(Number(delta) || 1 / 30, 0.001, P.maxDelta);
   let ix = clamp(Number(input.x) || 0, -1, 1);
   let iz = clamp(Number(input.z) || 0, -1, 1);
@@ -214,9 +218,9 @@ export function stepPlayer(player, input = {}, course, timeSeconds, delta, settl
   player.grounded = !!floor && Math.abs(player.y - floor.y) < P.groundSnap && player.vy === 0;
   player.coyoteTime = player.grounded ? P.coyoteTime : Math.max(0, (player.coyoteTime || 0) - dt);
   player.jumpBuffer = jump ? P.jumpBuffer : Math.max(0, (player.jumpBuffer || 0) - dt);
-  const ice = player.grounded && floor.type === 'ice';
+  const ice = player.grounded && (floor.type === 'ice' || P.iceEverywhere);
   const sliding=course.sliding && (ice || !player.grounded);
-  player.surface = player.grounded ? ({ ice: 1, conveyor: 2, rotating: 3, trampoline: 4, boost: 5, mud: 6 }[floor.type] || 0) : 0;
+  player.surface = player.grounded ? ({ ice: 1, conveyor: 2, rotating: 3, trampoline: 4, boost: 5, mud: 6 }[floor.type] || (ice ? 1 : 0)) : 0;
   const mud = player.grounded && floor.type === 'mud';
   const runSpeed = mud ? P.runSpeed * P.mudSpeed : P.runSpeed, jumpSpeed = mud ? P.jumpSpeed * P.mudJump : P.jumpSpeed;
   const acceleration = player.grounded ? P.groundAcceleration : player.springControl > 0 ? P.springAcceleration : P.airAcceleration;
@@ -241,7 +245,7 @@ export function stepPlayer(player, input = {}, course, timeSeconds, delta, settl
     player.vx+=(player.x-floor.x)*floor.fling*dt; player.vz+=(player.z-floor.z)*floor.fling*dt;
   }
   if (magnitude > 0.1) player.yaw = Math.atan2(ix, iz);
-  if (player.grounded && floor.type === 'boost' && player.bounceCooldown <= 0) boost(player, floor);
+  if (player.grounded && floor.type === 'boost' && player.bounceCooldown <= 0) boost(player, floor, P);
   else if (player.jumpBuffer > 0 && player.coyoteTime > 0) {
     player.vy = jumpSpeed; player.grounded = false; player.coyoteTime = 0; player.jumpBuffer = 0; player.jumpCount++;
   }
@@ -298,8 +302,8 @@ export function stepPlayer(player, input = {}, course, timeSeconds, delta, settl
       player.vy = landing.force || 17;
       player.vx += landing.pushX || 0; player.vz += landing.pushZ || 0;
       player.bounceCooldown = .75;
-      spring(player, landing, 2);
-    } else if (landing.type === 'boost' && player.bounceCooldown <= 0) boost(player, landing);
+      spring(player, landing, 2, P);
+    } else if (landing.type === 'boost' && player.bounceCooldown <= 0) boost(player, landing, P);
     else if (player.jumpBuffer > 0) {
       player.vy = P.jumpSpeed; player.grounded = false; player.coyoteTime = 0; player.jumpBuffer = 0; player.jumpCount++;
     }
@@ -311,13 +315,13 @@ export function stepPlayer(player, input = {}, course, timeSeconds, delta, settl
 
 // 벽·장애물에서 밀어낸 적이 있으면 true를 돌려줍니다.
 function resolveCourseContacts(player, course, timeSeconds, hazards = true) {
-  const P = PHYSICS;
+  const P = physicsOf(course);
   let moved = false;
   // 높은 발판의 옆면 충돌도 처리해 계단 내부로 뚫고 들어가지 않게 합니다.
   for (const platform of course.platforms) {
     const p = platformPose(platform, timeSeconds, course.collapsed, course);
     if (p.shape === 'ring' || p.rise || p.y <= player.y + P.stepTolerance || p.y - P.platformThickness >= player.y + P.bodyHeight || !platformActive(p, timeSeconds, course.collapsed, course.seed)) continue;
-    if (resolveBox(player, p.x, p.z, p.w, p.d, p.rotation || 0, p.type === 'rotating')) moved = true;
+    if (resolveBox(player, p.x, p.z, p.w, p.d, p.rotation || 0, p.type === 'rotating', P.bodyRadius)) moved = true;
   }
   if (course.rule === 'survival' && timeSeconds < P.survivalGrace) return moved;
   for (const obstacle of course.obstacles) {
@@ -325,7 +329,7 @@ function resolveCourseContacts(player, course, timeSeconds, hazards = true) {
     const pose = obstaclePose(obstacle, timeSeconds, course);
     if (player.y >= pose.y + obstacle.h || player.y + P.bodyHeight <= pose.y) continue;
     const incomingX = player.vx, incomingZ = player.vz;
-    const hit = resolveBox(player, pose.x, pose.z, obstacle.w, obstacle.d, pose.rotation, ROUND_HAZARDS.has(obstacle.type));
+    const hit = resolveBox(player, pose.x, pose.z, obstacle.w, obstacle.d, pose.rotation, ROUND_HAZARDS.has(obstacle.type), P.bodyRadius);
     if (hit) moved = true;
     if (hazards && hit && obstacle.type === 'cushion' && player.hitCooldown <= 0) {
       const closing = Math.max(0, -incomingX * hit.x - incomingZ * hit.z);
@@ -334,7 +338,7 @@ function resolveCourseContacts(player, course, timeSeconds, hazards = true) {
       const speed = Math.hypot(player.vx, player.vz);
       if (speed > P.cushionMaxSpeed) { player.vx *= P.cushionMaxSpeed / speed; player.vz *= P.cushionMaxSpeed / speed; }
       player.vy = Math.min(9, 5 + closing * .2); player.hitCooldown = .55;
-      spring(player, obstacle, 1);
+      spring(player, obstacle, 1, P);
       continue;
     }
     // 펀치 벽은 튀어나오는 순간에만 세게 날리고, 들어가 있을 때는 평범한 벽입니다.
@@ -346,14 +350,14 @@ function resolveCourseContacts(player, course, timeSeconds, hazards = true) {
       player.vy = Math.max(player.vy, punching ? 6 : 4.5); player.grounded = false; player.hitCooldown = 0.3;
       player.coyoteTime = 0;
       // 펀치에 맞으면 쿠션처럼 공중 조작을 줄여 실제로 멀리 날아갑니다.
-      if (punching) spring(player, obstacle, 1);
+      if (punching) spring(player, obstacle, 1, P);
     }
   }
   return moved;
 }
 
 function settlePlayer(player, course, timeSeconds) {
-  const P = PHYSICS;
+  const P = physicsOf(course);
   let floor = supportAt(course, player.x, player.z, timeSeconds, player.y + .12);
   if (triggerFakeTile(player, floor, course, timeSeconds)) floor = null;
   if (player.grounded && !floor) player.grounded = false;
@@ -395,7 +399,7 @@ function settlePlayer(player, course, timeSeconds) {
 
 // 모든 참가자를 먼저 이동시킨 뒤 같은 시점에서 몸통 충돌과 완주를 판정합니다.
 export function stepPlayers(players, inputs, course, timeSeconds, delta) {
-  const P = PHYSICS;
+  const P = physicsOf(course);
   const dt = clamp(Number(delta) || 1 / 30, 0.001, P.maxDelta);
   const steps = Math.ceil(dt / P.substep);
   for (let step = 0; step < steps; step++) {
@@ -434,7 +438,7 @@ export function stepPlayers(players, inputs, course, timeSeconds, delta) {
           if(!sheltered) for(const [attacker,target,sign] of [[a,b,1],[b,a,-1]]) {
             const speed=Math.hypot(attacker.vx,attacker.vz)||1,x=attacker.vx/speed,z=attacker.vz/speed;
             if(attacker.diveTime>0 && !attacker.diveHits.has(target) && (x*nx+z*nz)*sign>.5) {
-              attacker.diveHits.add(target); target.vx+=x*16; target.vz+=z*16;
+              attacker.diveHits.add(target); target.vx+=x*P.diveKnockback; target.vz+=z*P.diveKnockback;
               target.vy=Math.max(target.vy,3); target.grounded=false; target.bumpTime=.3;
             }
           }
@@ -459,8 +463,7 @@ export function stepPlayers(players, inputs, course, timeSeconds, delta) {
   }
 }
 
-function resolveBox(player, x, z, w, d, rotation, circular) {
-  const radius = PHYSICS.bodyRadius;
+function resolveBox(player, x, z, w, d, rotation, circular, radius = PHYSICS.bodyRadius) {
   const cos = rotation ? Math.cos(rotation) : 1; const sin = rotation ? Math.sin(rotation) : 0;
   const dx = player.x - x; const dz = player.z - z;
   const lx = dx * cos - dz * sin; const lz = dx * sin + dz * cos;

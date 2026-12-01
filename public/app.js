@@ -5,6 +5,8 @@ import { resultOrder, revealedCount, roundPoints } from './results.js';
 import { hasNextRound, isSuccessful, placeLabel } from './match.js';
 import { GameAudio } from './audio.js';
 import { StateDecoder } from './network.js';
+import { playerEvents, RankTracker, Streak } from './juice.js';
+import { MUTATORS, rouletteFrame } from './mutators.js';
 let network=new StateDecoder(),lastView='',lastInput='',lastInputAt=0;
 
 const $ = (selector) => document.querySelector(selector);
@@ -22,6 +24,56 @@ let latestState = null, stateAt = 0, toastTimer, requestTimer, scene, activeCour
 let resultsTimer, resultsKey = '', revealStart = 0, shownResults = 0, orderedResults = [], skipReveal = false;
 const sound = new GameAudio(readStorage(localStorage, 'camp-sound') !== false, readStorage(localStorage, 'camp-volume') ?? .75);
 let soundState = null, watchId = null, watchOptionsKey = '', countdownSound = 0;
+// 타격감 연출 상태. 라운드가 바뀔 때 resetJuice()로 비웁니다.
+const rankTracker = new RankTracker(), overtakeStreak = new Streak();
+const touchDevice = matchMedia('(pointer: coarse)').matches;
+let popTimer, quotaLeft = null, urgentSecond = 0, duelShown = false;
+function fxPop(text, kind = '') {
+  const pop = $('#fx-pop');
+  pop.textContent = text; pop.className = 'fx-pop ' + kind;
+  void pop.offsetWidth; pop.classList.add('show');
+  clearTimeout(popTimer); popTimer = setTimeout(() => pop.classList.remove('show'), 1300);
+}
+function replay(element, name) { element.classList.remove(name); void element.offsetWidth; element.classList.add(name); }
+function buzz(pattern) { if (touchDevice) try { navigator.vibrate?.(pattern); } catch { /* 진동이 없는 기기는 그대로 진행한다. */ } }
+function setUrgent(on) {
+  $('.game-timer').classList.toggle('urgent', on);
+  sound.setMusicRate(on ? 1.1 : 1);
+  if (!on) urgentSecond = 0;
+}
+function resetJuice() {
+  rankTracker.reset(); overtakeStreak.count = 0; overtakeStreak.at = -Infinity; quotaLeft = null; duelShown = false;
+  setUrgent(false); clearTimeout(popTimer);
+  $('#fx-pop').classList.remove('show'); $('#hit-flash').classList.remove('show');
+  $('.race-ranking').classList.remove('lead'); $('#round-objective').classList.remove('urgent');
+}
+// 돌발 규칙 룰렛: 결과는 서버가 이미 정했고, 화면은 뽑는 과정을 보여 주기만 합니다.
+let rouletteTimer;
+function runRoulette() {
+  clearInterval(rouletteTimer);
+  const panel = $('#mutator-roulette'), chosen = MUTATORS.findIndex(item => item.id === room?.mutator);
+  panel.hidden = true; panel.classList.remove('settled');
+  if (chosen < 0 || room.phase !== 'countdown') return;
+  const began = performance.now(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let shown = -1;
+  const draw = () => {
+    const elapsed = performance.now() - began;
+    // 3초 뒤에는 출발 카운트다운에 자리를 넘깁니다.
+    if (!room || room.phase !== 'countdown' || elapsed >= 3000) { clearInterval(rouletteTimer); panel.hidden = true; return; }
+    const frame = calm ? { index: chosen, settled: true } : rouletteFrame(elapsed, chosen, MUTATORS.length);
+    if (frame.index !== shown) {
+      shown = frame.index;
+      $('#mutator-name').textContent = MUTATORS[shown].icon + ' ' + MUTATORS[shown].name;
+      if (!frame.settled) sound.play('tick', 1 + frame.step * .02);
+    }
+    if (frame.settled && !panel.classList.contains('settled')) {
+      panel.classList.add('settled'); $('#mutator-tip').textContent = MUTATORS[chosen].tip; sound.play('lead'); buzz(40);
+    }
+    panel.hidden = false;
+  };
+  $('#mutator-tip').textContent = '';
+  draw(); rouletteTimer = setInterval(draw, 40);
+}
 const queuedActions = { jump: false, dive: false };
 const keys = new Set();
 const touch = { x: 0, z: 0, jump: false, dive: false };
@@ -56,6 +108,7 @@ function toast(message) {
 
 try {
   scene = new GameScene($('#world-canvas'));
+  scene.onRush = value => { $('#game-screen').style.setProperty('--rush', value); $('#game-screen').classList.toggle('rushing', value > 0); };
   scene.setMode('preview');
   scene.setCharacter(profile.character, profile.color);
 } catch (error) {
@@ -350,7 +403,7 @@ function switchScreen(mode) {
   $('#nav-home').hidden = mode !== 'home';
   $('#nav-maps').textContent = mode === 'room' ? '경기 정보' : '맵 보기';
   if (mode === 'game') document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
-  if (mode !== 'game') { clearInterval(resultsTimer); resultsKey = ''; watchId = null; soundState = null; $('#course-intro').hidden = true; $('#spectator-panel').hidden = true; $('#game-screen').classList.remove('spectating'); }
+  if (mode !== 'game') { clearInterval(resultsTimer); resultsKey = ''; watchId = null; soundState = null; resetJuice(); clearInterval(rouletteTimer); $('#mutator-roulette').hidden = true; $('#course-intro').hidden = true; $('#spectator-panel').hidden = true; $('#game-screen').classList.remove('spectating'); }
   $('#home-screen').hidden = mode !== 'home';
   $('#room-screen').hidden = mode !== 'room';
   $('#game-screen').hidden = mode !== 'game';
@@ -408,6 +461,7 @@ function renderRoom(previous) {
     $('#character-mode').value = room.settings.characterMode;
     $('#match-mode').value = room.settings.matchMode;
     $('#teams-select').value = room.settings.teams || 0;
+    $('#mutators-select').value = room.settings.mutators ? 'on' : 'off';
     $('#teams-settings').hidden = room.settings.matchMode === 'single';
     $('#shuffle-teams').hidden = !host || !room.settings.teams;
     $('#self-team').hidden = !room.settings.teams;
@@ -425,7 +479,7 @@ function renderRoom(previous) {
     const map = MAPS.find(m => m.id === room.settings.mapId);
     $('#selected-map-preview').textContent = map ? map.description : '시작할 때 코스를 골라요.';
     $('#course-name').textContent = map?.name || '랜덤 맵';
-    $('#course-meta').textContent = (room.settings.matchMode === 'series' ? '누적 점수전 · '+room.settings.rounds+'판' : room.settings.matchMode==='elimination'?(room.settings.teams?'탈락팀전':'탈락전'):room.settings.roundRule==='survival'?'단판 생존':'단판 레이스') + (room.settings.teams?' · '+room.settings.teams+'팀':'') + ' · ' + room.settings.duration / 60 + '분';
+    $('#course-meta').textContent = (room.settings.matchMode === 'series' ? '누적 점수전 · '+room.settings.rounds+'판' : room.settings.matchMode==='elimination'?(room.settings.teams?'탈락팀전':'탈락전'):room.settings.roundRule==='survival'?'단판 생존':'단판 레이스') + (room.settings.teams?' · '+room.settings.teams+'팀':'') + ' · ' + room.settings.duration / 60 + '분' + (room.settings.mutators?' · 돌발 규칙':'');
     const ready = room.players.filter(p => p.connected && !p.choosing && (p.ready || p.id === room.hostId)).length;
     $('#ready-count').textContent = ready + '명 준비';
     $('#ready-toggle').hidden = host;
@@ -446,7 +500,7 @@ function renderRoom(previous) {
   } else {
     switchScreen('game');
     if (sceneMode !== 'race' || sceneMap !== room.mapId || previous?.startsAt !== room.startsAt) {
-      scene?.setMode('race', { mapId: room.mapId, playerId: myId, rule:room.rule, seed:room.startsAt>>>0, reset:true });
+      scene?.setMode('race', { mapId: room.mapId, playerId: myId, rule:room.rule, seed:room.startsAt>>>0, mutator:room.mutator, reset:true });
       scene?.setPlayers(room.players);
       sceneMode = 'race'; sceneMap = room.mapId; resetInput();
       activeCourse = createCourse(room.mapId,room.rule,room.startsAt>>>0);
@@ -454,13 +508,16 @@ function renderRoom(previous) {
       $('#intro-rule').textContent=activeCourse.tip; $('#controls-rule').textContent=activeCourse.tip;
     }
     if (previous?.startsAt !== room.startsAt) {
-      latestState=null; scene?.beginRound(room.startsAt); sound.unlock(); soundState = null; watchId = null; watchOptionsKey = ''; countdownSound = 0;
+      latestState=null; scene?.beginRound(room.startsAt); sound.unlock(); soundState = null; watchId = null; watchOptionsKey = ''; countdownSound = 0; resetJuice(); runRoulette();
     }
     if (room.phase === 'playing' && previous?.phase === 'countdown') sound.play('go');
     const map = MAPS.find((m) => m.id === room.mapId);
     $('#intro-map-name').textContent = map?.name || '캠프 레이스';
     $('#intro-map-tip').textContent = map?.description || '';
     $('#game-map-name').textContent = map?.name || '레이스';
+    const mutator = MUTATORS.find(item => item.id === room.mutator);
+    // 룰렛이 도는 동안에는 결과를 미리 보여 주지 않습니다.
+    $('#game-mutator').hidden = !mutator || room.phase === 'countdown'; $('#game-mutator').textContent = mutator ? mutator.icon + ' ' + mutator.name : '';
     const series = room.settings.matchMode === 'series';
     const myScore = room.scores?.find((row) => row.id === myId)?.score || 0;
     $('#game-map-label').textContent = series ? `ROUND ${room.round} / ${room.settings.rounds} · 누적 ${myScore}점` : room.settings.matchMode==='elimination' ? (room.isFinal?'FINAL':'ROUND '+room.round)+' · '+(room.rule==='survival'?'생존':'레이스') : '단판 · '+(room.rule==='survival'?'생존':'레이스');
@@ -475,7 +532,7 @@ function renderRoom(previous) {
 
 $('#ready-toggle').addEventListener('click', () => send({ type: 'ready', ready: !room.players.find(p => p.id === myId)?.ready }));
 $('#settings-form').addEventListener('change', event => {
-  const settings={mapId:$('#map-select').value,characterMode:$('#character-mode').value,matchMode:$('#match-mode').value,rounds:Number($('#rounds-select').value),roundRule:$('#round-rule').value,teams:Number($('#teams-select').value)};
+  const settings={mapId:$('#map-select').value,characterMode:$('#character-mode').value,matchMode:$('#match-mode').value,rounds:Number($('#rounds-select').value),roundRule:$('#round-rule').value,teams:Number($('#teams-select').value),mutators:$('#mutators-select').value==='on'};
   if(settings.matchMode==='single') settings.teams=0;
   if(settings.matchMode==='series') settings.roundRule='race';
   if(event.target.id==='match-mode' || event.target.id==='round-rule') { mapOptions(settings); settings.mapId=$('#map-select').value; }
@@ -513,6 +570,28 @@ function renderRaceState() {
   const passed=racers.filter(p=>p.finished).length;
   $('#round-objective').textContent=room.rule==='survival'?(room.isFinal?'마지막 한 명이 우승!':'떨어지면 탈락 · '+alive.length+'명 생존'):knockout?(room.isFinal?'가장 먼저 왕관에 도착하세요!':'통과 '+passed+' / '+room.quota+'명'):'번호 깃발을 지나 결승선까지!';
   $('#round-objective').style.border='';
+  // 탈락전에서 통과 자리가 얼마 남지 않으면 따로 알립니다.
+  let left=null;
+  if(knockout && !room.isFinal && room.phase==='playing' && me && !me.eliminated) {
+    if(room.rule==='race' && !me.finished) left=room.quota-passed;
+    else if(room.rule==='survival') left=alive.length-room.quota;
+  }
+  const closing=left!=null && left>0 && left<=3;
+  if(closing) $('#round-objective').textContent=room.rule==='race'?'통과 자리 '+left+'개 남음!':'앞으로 '+left+'명 탈락하면 통과!';
+  $('#round-objective').classList.toggle('urgent',closing);
+  if(closing && quotaLeft!=null && left<quotaLeft) {
+    sound.play('alarm',1+(3-left)*.12);
+    fxPop(room.rule==='race'?'통과 자리 '+left+'개!':left+'명만 더 버텨요!','warn');
+  }
+  quotaLeft=left;
+  if(room.isFinal && room.rule==='survival' && room.phase==='playing' && alive.length===2 && racers.length>2 && !duelShown) { duelShown=true; sound.play('alarm',1.2); fxPop('최후의 2인!','lead'); }
+  // 잠깐 유지된 순위 변화만 추월로 알립니다.
+  const tracked=room.phase==='playing' && room.rule==='race' && racers.length>1 && me && !me.eliminated && !me.finished && latestState.time>2?racers.indexOf(me)+1:null;
+  const change=rankTracker.update(tracked,performance.now()/1000);
+  if(change?.lead) { sound.play('lead'); fxPop('👑 선두!','lead'); replay($('#my-rank'),'bump'); buzz(30); }
+  else if(change?.gained>0) { sound.play('overtake',1+overtakeStreak.hit(performance.now()/1000)*.08); fxPop('▲ '+change.gained+' 추월!','up'); replay($('#my-rank'),'bump'); }
+  else if(change) replay($('#my-rank'),'drop');
+  $('.race-ranking').classList.toggle('lead',tracked!=null && rankTracker.shown===1);
   if(room.mapId==='signal-square') {
     const state=signalState(latestState.time,room.startsAt>>>0),signal=SIGNALS[state.group];
     $('#round-objective').textContent=state.remaining<=0 && !state.open?'다음 신호 준비':signal.symbol+' '+signal.name+(state.open?' · 여기서 버텨요!':' 발판으로 이동! '+Math.ceil(state.remaining)+'초');
@@ -525,13 +604,22 @@ function renderRaceState() {
   $('#race-status').hidden=true;
   if(me) {
     if(room.phase==='playing' && soundState) {
+      const events=playerEvents(soundState,me), hit=events.find(event=>event.type==='hit');
+      for(const event of events) {
+        if(event.type==='hit') { $('#hit-flash').style.setProperty('--power',event.power.toFixed(2)); replay($('#hit-flash'),'show'); buzz(event.power>=.7?[45,30,45]:25); }
+        else if(event.type==='out') { fxPop('탈락…','out'); buzz(150); }
+        else if(event.type==='finish') { if(room.rule==='race') fxPop('🎉 '+(racers.indexOf(me)+1)+'위 완주!','lead'); buzz([30,40,30,40,90]); }
+        else if(event.type==='checkpoint') { fxPop('⚑ '+(me.checkpoint+1)+'번 깃발 통과!','flag'); buzz(15); }
+        else if(event.type==='spring') buzz(20);
+        else if(event.type==='land' && event.power>.6) buzz(12);
+      }
       if(me.eliminated&&!soundState.eliminated) sound.play('out');
       else if(me.finished&&!soundState.finished) sound.play('finish');
-      else if(me.checkpoint>soundState.checkpoint) sound.play('checkpoint');
+      else if(me.checkpoint>soundState.checkpoint) sound.play('checkpoint',1+Math.min(me.checkpoint,8)*.05);
       else if(me.springCount != null && me.springCount !== (soundState.springCount || 0) && me.fallCount === soundState.fallCount) sound.play(me.springKind === 1 ? 'rebound' : 'spring');
       else if((me.jumpCount||0)>(soundState.jumpCount||0)) sound.play('jump');
       else if(me.diveCooldown>soundState.diveCooldown+.3) sound.play('dive');
-      else if(me.bumpTime>soundState.bumpTime+.05||me.hitCooldown>soundState.hitCooldown+.15) sound.play('hit');
+      else if(me.bumpTime>soundState.bumpTime+.05||me.hitCooldown>soundState.hitCooldown+.15) sound.play(hit?.power>=.7?'punch':'hit');
       else if((me.landCount||0)>(soundState.landCount||0)) sound.play('land');
       if(me.grounded && me.surface===1 && Math.hypot(me.vx,me.vz)>3) sound.play('skid');
       if(me.grounded && me.surface===2 && soundState.surface!==2) sound.play('belt');
@@ -689,9 +777,15 @@ setInterval(() => {
   queuedActions.jump = false; queuedActions.dive = false;
 }, 1000 / 30);
 setInterval(() => {
-  if (!room || !['countdown', 'playing'].includes(room.phase)) return;
+  if (!room || !['countdown', 'playing'].includes(room.phase)) { if (urgentSecond) setUrgent(false); return; }
   const remaining = latestState && room.phase === 'playing' ? Math.max(0, room.settings.duration - latestState.time - (performance.now() - stateAt) / 1000) : room.settings.duration;
   const seconds = Math.ceil(remaining);
+  // 마지막 10초: 초마다 째깍 소리를 내고 음악을 조금 빠르게 틉니다.
+  const urgent = room.phase === 'playing' && !!latestState && remaining > 0 && remaining <= 10;
+  if (urgent && urgentSecond !== seconds) {
+    if (!urgentSecond) setUrgent(true);
+    urgentSecond = seconds; sound.play(seconds <= 3 ? 'hurry' : 'tick'); replay($('#game-timer'), 'beat');
+  } else if (!urgent && urgentSecond) setUrgent(false);
   $('#game-timer').textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   const count = Math.ceil((room.startsAt - Date.now()) / 1000);
   $('#course-intro').hidden = room.phase !== 'countdown' || count <= 3;

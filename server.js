@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { randomBytes, randomInt, randomUUID } from 'node:crypto';
 import { WebSocketServer, WebSocket } from 'ws';
 import { MAPS, createCourse, createRacer, stepPlayers } from './public/world.js';
+import { mutatorPhysics, pickMutator } from './public/mutators.js';
 import { CHARACTERS, COLORS, TEAMS } from './public/catalog.js';
 import { roundResults, hasNextRound, startingSlots, eliminationQuota, assignTeams, smallestTeam } from './public/match.js';
 import { addRoundScores, seriesTeamStandings, eliminationTeamStandings } from './public/results.js';
@@ -217,7 +218,7 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
       code: room.code, hostId: room.hostId, phase: room.phase, settings: room.settings,
       players: [...room.players.values()].map(publicPlayer), mapId: room.mapId,
       startsAt: room.startsAt, endsAt: room.endsAt, resultsAt: room.resultsAt, results: room.results,
-      round: room.round, scores: room.scores, rule: room.rule, quota: room.quota, isFinal: room.isFinal,
+      round: room.round, scores: room.scores, rule: room.rule, quota: room.quota, isFinal: room.isFinal, mutator: room.mutator ?? null,
       matchOver: room.matchOver, winnerId: room.winnerId, tieBreak: room.tieBreak, standings: room.standings,
       teamStandings: !room.settings.teams ? [] : room.settings.matchMode === 'series' ? seriesTeamStandings(room.scores) : eliminationTeamStandings([...room.players.values()], [...room.eliminationHistory, ...room.standings], room.winnerId, room.round),
     };
@@ -264,7 +265,7 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
   function resetMatch(room) {
     Object.assign(room, {
       mapId: null, startsAt: null, endsAt: null, resultsAt: null, results: [], course: null, round: 0, scores: [], playedMaps: [],
-      roundPlayers: [], eliminationHistory: [], standings: [], matchOver: false, winnerId: null, tieBreak: false, rule: null, quota: null, isFinal: false,
+      roundPlayers: [], eliminationHistory: [], standings: [], matchOver: false, winnerId: null, tieBreak: false, rule: null, quota: null, isFinal: false, mutator: null, lastMutator: null,
     });
   }
   function closeRoom(room, message) {
@@ -376,6 +377,9 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
     room.mapId = pool[Math.floor(Math.random() * pool.length)].id;
     if (room.isFinal) room.lastFinalMapId = room.mapId;
     room.playedMaps.push(room.mapId); room.course = createCourse(room.mapId, room.rule);
+    // 돌발 규칙은 그 판의 코스에만 물리 값을 붙입니다. 직전 판과 같은 규칙은 피합니다.
+    room.mutator = room.settings.mutators ? pickMutator(room.mapId, room.lastMutator) : null;
+    if (room.mutator) { room.course.physics = mutatorPhysics(room.mutator); room.lastMutator = room.mutator; }
     room.quota = knockout ? (room.isFinal ? 1 : eliminationQuota(participants.length, room.round)) : participants.length;
     const slots = startingSlots(participants, { mode: room.settings.matchMode, rule: room.rule, round: room.round, scores: room.scores, results: room.results });
     room.phase = 'countdown'; room.startsAt = now + countdownMs; room.endsAt = room.startsAt + room.settings.duration * 1000; room.resultsAt = null; room.results = [];
@@ -427,7 +431,7 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
     do { code = String(randomInt(100000, 1000000)); } while (rooms.has(code));
     const room = {
       code, hostId: player.id, phase: 'lobby', lastFinalMapId: null, players: new Map([[player.id, player]]), creatorIp: socket.clientIp, activeAt: now, createdAt: now,
-      settings: { mapId: 'random', characterMode: 'choice', duration: 60, matchMode: 'elimination', roundRule: 'race', rounds: 3, teams: 0 },
+      settings: { mapId: 'random', characterMode: 'choice', duration: 60, matchMode: 'elimination', roundRule: 'race', rounds: 3, teams: 0, mutators: false },
     };
     resetMatch(room);
     rooms.set(code, room);
@@ -538,6 +542,7 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
       if (message.rounds !== undefined && ![3, 5, 7].includes(message.rounds)) { error(socket, '점수전은 3판, 5판, 7판 중 선택해 주세요.'); return; }
       if (message.roundRule !== undefined && !['race', 'survival'].includes(message.roundRule)) { error(socket, '라운드 종류가 올바르지 않습니다.'); return; }
       if (message.teams !== undefined && (!Number.isInteger(message.teams) || (message.teams !== 0 && (message.teams < 2 || message.teams > TEAMS.length)))) { error(socket, '팀 수가 올바르지 않습니다.'); return; }
+      if (message.mutators !== undefined && typeof message.mutators !== 'boolean') { error(socket, '돌발 규칙 설정이 올바르지 않습니다.'); return; }
       const mode = message.matchMode ?? room.settings.matchMode;
       const rule = mode === 'series' ? 'race' : message.roundRule ?? room.settings.roundRule;
       const mapId = message.mapId ?? room.settings.mapId;
@@ -549,6 +554,7 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
       if (message.mapId !== undefined) room.settings.mapId = message.mapId;
       if (message.matchMode !== undefined) room.settings.matchMode = message.matchMode;
       if (message.rounds !== undefined) room.settings.rounds = message.rounds;
+      if (message.mutators !== undefined) room.settings.mutators = message.mutators;
       if (message.characterMode !== undefined && room.settings.characterMode !== message.characterMode) {
         room.settings.characterMode = message.characterMode;
         if (message.characterMode === 'random') assignCharacters(room);
