@@ -335,7 +335,7 @@ Render 배포 후 공개 파일이 로컬 구현과 일치하는 것을 확인�
 
 접속 주소: https://camp-jelly.43-200-53-244.nip.io/
 
-- 서울 리전 `ap-northeast-2a`, Lightsail `camp-jelly` 1대: Ubuntu 24.04 LTS, 2 vCPU, 1GB RAM, SSD 40GB, 월 7달러, 월 2TB 송수신량.
+- 서울 리전 `ap-northeast-2a`, Lightsail `camp-jelly` 1대: Ubuntu 24.04 LTS, 2 vCPU, 1GB RAM, SSD 40GB, 월 7달러, 월 2TB 송수신량. 2026-12-01 배포 때 확인한 인스턴스 이름은 `camp-jelly-2gb`(번들 `small_3_0`, 고정 IP `camp-jelly-ip` 43.200.53.244)입니다.
 - 고정 IPv4 `43.200.53.244`, 리소스 이름 `camp-jelly-ip`. 고정 IP는 서버에 연결되어 있습니다. 무료 nip.io 주소를 사용하므로 주소 해석은 해당 외부 서비스에 의존합니다. Render의 onrender.com 주소는 이전할 수 없습니다.
 - 무료 계정 플랜 유지. 계정 콘솔에서 100달러 크레딧과 Lightsail 적용, 크레딧 만료일 **2027-09-21**을 확인했습니다. 무료 계정 플랜 자체의 종료일 **2027-03-21**과 다릅니다. 계속 운영하려면 무료 플랜 종료 전에 계정 전환 여부를 검토해야 합니다. 이번 작업에서 유료 계정 전환은 하지 않았습니다.
 - 기본 월 7달러는 모든 비용의 상한이 아닙니다. 세금·추가 서비스·전송량 초과는 별도입니다. 여러 프로젝트는 메모리·CPU·전송량을 공유하며, 현재 서버에는 캠프 젤리·캠프 페인트·도서 프로젝트가 함께 실행됩니다.
@@ -344,11 +344,21 @@ Render 배포 후 공개 파일이 로컬 구현과 일치하는 것을 확인�
 
 `/opt/camp-jelly`에서 `compose.yaml`로 게임 서버 1개와 Caddy HTTPS 프록시를 실행합니다. 게임 포트 3000은 외부에 게시하지 않고 80/443만 전체 공개합니다. SSH는 Lightsail 브라우저 접속으로 제한했으며 배포에 사용한 CloudShell IP 허용은 제거했습니다. SSH 암호 접속은 비활성화되어 있습니다. 임시 SSH 인증서는 CloudShell에서만 사용하고 작업 종료 시 삭제합니다. 서버에는 GitHub 토큰이나 AWS 영구 액세스 키를 저장하지 않았습니다.
 
-Caddy 인증서는 Docker 볼륨에 보존되며 서비스는 재부팅 후 자동 시작합니다. 로그 보관 크기를 제한합니다. 48kbps 음원·바이너리 통신·정적 파일 압축과 캐시를 유지합니다. 게임 소스 배포 기준은 `c907f13`(2026-11-11, 팀전 카드 팀 색·이름 잘림 수정·한 팀 생존 시 팀 우승·펀치 링 사각지대 제거)입니다. 이전 기준은 `7902d2d`(2026-10-30), `4e49c3c`(2026-10-27), `fa03efe`(2026-10-22), `24d7d9b`(2026-10-19), `7cbfbcd`(2026-10-14), `f6127bc`(2026-10-07)입니다. [deploy/DEPLOY_AWS.md](deploy/DEPLOY_AWS.md)의 `deploy/pack.sh`·`deploy/cloudshell-deploy.sh`로 배포했으며, 서버 안에서 새 이미지의 `npm test` 통과를 확인한 뒤 게임 컨테이너만 교체했습니다. 기존 `.env`와 공유 프록시의 `/opt/camp-paint/deploy/Caddyfile.gateway`, `/opt/camp-paint/deploy/proxy.override.yaml`은 수정하지 않았으며 Caddy를 재시작하거나 reload하지 않았습니다. 최신 배포 전 소스는 `backups/pre-c907f13-20261111T041328.tar.gz`, 실행 이미지는 `camp-jelly-game:rollback-20261111T041328`로 백업했습니다.
+Caddy 인증서는 Docker 볼륨에 보존되며 서비스는 재부팅 후 자동 시작합니다. 로그 보관 크기를 제한합니다. 48kbps 음원·바이너리 통신·정적 파일 압축과 캐시를 유지합니다. 게임 소스 배포 기준은 `d4c18bd`(2026-12-01, 타격감 연출·돌발 규칙 룰렛)입니다. 이전 기준은 `c907f13`(2026-11-11), `7902d2d`(2026-10-30), `4e49c3c`(2026-10-27), `fa03efe`(2026-10-22), `24d7d9b`(2026-10-19), `7cbfbcd`(2026-10-14), `f6127bc`(2026-10-07)입니다. [deploy/DEPLOY_AWS.md](deploy/DEPLOY_AWS.md)의 `deploy/pack.sh`·`deploy/cloudshell-deploy.sh`로 배포했으며, 서버 안에서 새 이미지의 `npm test` 통과를 확인한 뒤 게임 컨테이너만 교체했습니다. 기존 `.env`와 공유 프록시의 `/opt/camp-paint/deploy/Caddyfile.gateway`, `/opt/camp-paint/deploy/proxy.override.yaml`은 수정하지 않았으며 Caddy를 재시작하거나 reload하지 않았습니다. 최신 배포 전 소스는 `backups/pre-c907f13-20261111T041328.tar.gz`, 실행 이미지는 `camp-jelly-game:rollback-20261111T041328`로 백업했습니다.
 
 2026-09-29 배포에서는 캠프 젤리의 HSTS를 추가했으며 다른 사이트 경로를 유지했습니다. 당시 백업 이름은 `backups/pre-b68c817.tar.gz`, `backups/Caddyfile.gateway-pre-b68c817`, `camp-jelly-game:pre-b68c817`입니다.
 
 ### 검증
+
+#### 2026-12-01 배포 검증 (d4c18bd, 타격감 연출·돌발 규칙 룰렛)
+
+- `d4c18bd`를 `deploy/pack.sh`로 묶었습니다(패키지 sha256 `a247e0d7…0543c0c0`). GitHub 자동 검사(Node 22·24, Docker 이미지)가 통과했고, 서버 안 새 game 이미지의 `npm test`가 **145개 통과, 실패 0개**였습니다.
+- 첫 시도는 `--instance-name camp-jelly`를 찾지 못해 첫 조회에서 `EXIT=254`로 멈췄습니다(서버 변경 없음). 인스턴스 이름이 `camp-jelly-2gb`로 바뀌어 있어, 이름 네 곳만 바꾼 스크립트로 다시 실행했습니다. 이 커밋의 `deploy/cloudshell-deploy.sh`가 그때 실행한 것과 같습니다.
+- 교체 전후 3000번 포트 연결 0개, `camp-jelly-game-1` `(healthy)`, `JELLY_HTTP=200`, `PAINT_HTTP=200`, `DEPLOYED=d4c18bd`, `ACCESS_RESTORED`(SSH 규칙 `lightsail-connect`·`lightsail-connect-ipv6`만 유지), `EXIT=0`을 확인했습니다. 공유 프록시는 재시작하지 않았습니다.
+- 로그에 `COMPOSE_GAME_ONLY`가 나왔습니다. 서버의 `compose.yaml`이 저장소와 `game` 서비스에서만 달랐고, 저장소 내용으로 교체되었습니다. 교체 후 `/healthz`의 여유 기준(190)·허가 기준(240)·이웃 게임 여유(93)는 이전과 같습니다. 이전 파일은 백업에 있으며, 서버에서만 고쳤던 값이 있다면 저장소 `compose.yaml`에 반영해야 다음 배포에서도 유지됩니다.
+- 운영의 `index.html`·`app.js`·`scene.js`·`world.js`·`mutators.js`·`juice.js`·`fx.js`·`audio.js`·`music.js`·`camp-ui.css`·`style.css`·`courses.js`·`network.js`·`catalog.js` 14개 파일이 커밋 `d4c18bd`와 바이트 단위로 같습니다. 공개 화면에서 첫 화면·3D 캐릭터와 경기 설정의 "돌발 규칙 룰렛" 항목을 확인했습니다.
+- 백업은 `/opt/camp-jelly/backups/pre-d4c18bd-20261201T112229.tar.gz`, 복구 이미지는 `camp-jelly-game:rollback-20261201T112229`입니다.
+- Chrome 확장 연결 문제로 시간이 걸렸습니다. 확장은 Chrome 프로필 중 하나에만 설치되어 있어, 그 프로필 창에서 이 앱과 같은 계정으로 로그인해야 연결됩니다.
 
 #### 2026-11-11 배포 검증 (c907f13, 팀 색 카드·팀 우승·펀치 링)
 

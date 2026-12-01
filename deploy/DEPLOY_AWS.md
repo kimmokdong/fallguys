@@ -1,7 +1,7 @@
 # AWS 운영 배포 절차 (캠프 젤리)
 
 운영 주소: https://camp-jelly.43-200-53-244.nip.io/
-서버: AWS 서울 리전(`ap-northeast-2`) Lightsail `camp-jelly`(43.200.53.244)의 `/opt/camp-jelly`.
+서버: AWS 서울 리전(`ap-northeast-2`) Lightsail `camp-jelly-2gb`(고정 IP `camp-jelly-ip` 43.200.53.244)의 `/opt/camp-jelly`. 인스턴스 이름이 바뀌면 `deploy/cloudshell-deploy.sh`의 `--instance-name` 네 곳도 함께 바꿉니다(이름이 다르면 첫 조회에서 `NotFoundException`으로 멈추며 서버는 바뀌지 않습니다).
 같은 서버에 캠프 페인트(`/opt/camp-paint`)와 도서 프로젝트가 함께 있습니다. 공유 프록시(`camp-jelly-proxy-1`)는 `/opt/camp-paint/deploy/Caddyfile.gateway`를 씁니다.
 
 GitHub `main`에 올려도 운영 서버는 자동으로 바뀌지 않습니다. 아래 순서는 README "AWS 운영"의 수동 절차(2026-10-06 배포)를 스크립트로 묶은 것입니다.
@@ -28,7 +28,7 @@ bash deploy/pack.sh
 Claude in Chrome으로 AWS CloudShell을 엽니다: `https://ap-northeast-2.console.aws.amazon.com/cloudshell/home?region=ap-northeast-2`
 
 1. 작업 → 파일 업로드로 `output/camp-jelly-<커밋>.tar.gz`와 `deploy/cloudshell-deploy.sh`를 **한 번에 하나씩** 올립니다.
-2. CloudShell에서 `sha256sum`으로 두 파일의 해시가 로컬과 같은지 확인합니다.
+2. CloudShell에서 `sha256sum`으로 두 파일의 해시가 로컬과 같은지 확인합니다. CloudShell은 같은 이름의 파일을 덮어쓰지 않고 업로드를 거부하므로, 스크립트가 바뀐 배포에서는 이전 `cloudshell-deploy.sh`를 먼저 지우고 올립니다.
 3. 실행합니다.
 
 ```bash

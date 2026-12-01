@@ -14,7 +14,7 @@ PKG=camp-jelly-$TAG.tar.gz
 test -f "$PKG"
 export AWS_PAGER=''
 DEPLOY_TMP=$(mktemp -d /tmp/camp-jelly-deploy.XXXXXX)
-aws lightsail get-instance-port-states --region ap-northeast-2 --instance-name camp-jelly --output json > "$DEPLOY_TMP/ports.json"
+aws lightsail get-instance-port-states --region ap-northeast-2 --instance-name camp-jelly-2gb --output json > "$DEPLOY_TMP/ports.json"
 python3 - "$DEPLOY_TMP" <<'PY'
 import json,sys
 from pathlib import Path
@@ -25,14 +25,14 @@ PY
 cleanup() {
   rc=$?
   trap - EXIT
-  if aws lightsail put-instance-public-ports --region ap-northeast-2 --instance-name camp-jelly --port-infos "file://$DEPLOY_TMP/restore.json" >/dev/null; then
+  if aws lightsail put-instance-public-ports --region ap-northeast-2 --instance-name camp-jelly-2gb --port-infos "file://$DEPLOY_TMP/restore.json" >/dev/null; then
     echo ACCESS_RESTORED
   else
     echo ACCESS_RESTORE_FAILED
     rc=1
   fi
   rm -f "$DEPLOY_TMP/key.pem"
-  aws lightsail get-instance-port-states --region ap-northeast-2 --instance-name camp-jelly --query 'portStates[?fromPort==`22`].{cidrs:cidrs,aliases:cidrListAliases}' --output json
+  aws lightsail get-instance-port-states --region ap-northeast-2 --instance-name camp-jelly-2gb --query 'portStates[?fromPort==`22`].{cidrs:cidrs,aliases:cidrListAliases}' --output json
   exit "$rc"
 }
 trap cleanup EXIT
@@ -42,7 +42,7 @@ chmod 600 "$DEPLOY_TMP/key.pem"
 ssh-keygen -y -f "$DEPLOY_TMP/key.pem" >/dev/null
 DEPLOY_IP=$(curl -4fsS https://checkip.amazonaws.com | tr -d '\n')
 [[ "$DEPLOY_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]
-aws lightsail open-instance-public-ports --region ap-northeast-2 --instance-name camp-jelly --port-info "{\"fromPort\":22,\"toPort\":22,\"protocol\":\"tcp\",\"cidrs\":[\"$DEPLOY_IP/32\"],\"cidrListAliases\":[\"lightsail-connect\"]}" >/dev/null
+aws lightsail open-instance-public-ports --region ap-northeast-2 --instance-name camp-jelly-2gb --port-info "{\"fromPort\":22,\"toPort\":22,\"protocol\":\"tcp\",\"cidrs\":[\"$DEPLOY_IP/32\"],\"cidrListAliases\":[\"lightsail-connect\"]}" >/dev/null
 scp -i "$DEPLOY_TMP/key.pem" -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15 "$PKG" "ubuntu@43.200.53.244:/tmp/$PKG"
 ssh -i "$DEPLOY_TMP/key.pem" -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=15 ubuntu@43.200.53.244 "sudo env TAG=$TAG SHA=$SHA FORCE=$FORCE bash -s" <<'REMOTE_SCRIPT'
 set -Eeuo pipefail
