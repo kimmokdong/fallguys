@@ -18,7 +18,7 @@ function drive(id, mutator, keepObstacles = false) {
   const c = createCourse(id); if (!keepObstacles) c.obstacles = [];
   const P = mutatorPhysics(mutator) || PHYSICS; if (mutator) c.physics = P;
   const p = Object.assign(createRacer(0, 30, c.spawnY || 0), { x: 0, z: 6 });
-  const points = id === 'door-festival' ? [{ x: 0, z: 24 }, { x: -18, z: 32 }, { x: -18, z: 51 }, { x: 0, z: 58 }, c.finish] : c.waypoints || c.path.slice(1);
+  const points = c.waypoints || c.path.slice(1);
   const air = 2 * P.jumpSpeed / P.gravity, reach = P.runSpeed * air;
   const floor = (x, z, time) => c.platforms.some(t => { const q = platformPose(t, time), dx = x - q.x, dz = z - q.z, cos = Math.cos(q.rotation || 0), sin = Math.sin(q.rotation || 0); return Math.abs(dx * cos - dz * sin) < q.w / 2 && Math.abs(dx * sin + dz * cos) < q.d / 2 && Math.abs(q.y - p.y) < 3 && platformActive(q, time, c.collapsed); });
   let goal = 0, frame = 0;
@@ -30,7 +30,7 @@ function drive(id, mutator, keepObstacles = false) {
     const surface = p.grounded ? supportAt(c, p.x, p.z, time, p.y + .1) : null;
     const ahead = supportAt(c, p.x + nx * 1.1, p.z + nz * 1.1, time);
     if (p.grounded && ahead && ahead.y - p.y > .2) jump = true;
-    if (surface?.type === 'conveyor') { const drift = conveyorVelocity(surface); x -= drift.x / 10; z -= drift.z / 10; }
+    if (surface?.type === 'conveyor') { const drift = conveyorVelocity(surface, time, c.collapsed); x -= drift.x / 10; z -= drift.z / 10; }
     if (p.grounded && !floor(p.x + nx * 1.1, p.z + nz * 1.1, time)) {
       if (floor(p.x + nx * reach * .72, p.z + nz * reach * .72, time + air * .72) || floor(p.x + nx * reach * .9, p.z + nz * reach * .9, time + air * .9) || floor(p.x + nx * 6, p.z + nz * 6, time + .6)) { jump = true; x = nx; z = nz; }
       else { x = 0; z = 0; }

@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { createCourse, MAPS, SIGNALS, obstaclePose, platformTiming, platformPose, supportAt, conveyorVelocity, floodLevel } from './world.js';
+import {
+  createCourse, MAPS, SIGNALS, obstaclePose, platformTiming, platformPose, supportAt, conveyorVelocity,
+  beltReversal, BELT_COOLDOWN, floodLevel, jellyBallState, ballInYard, turnDoorState, DOOR_LOCKOUT,
+  sprinklerReach, SPRINKLER_LEAD, crownBridgeState, raftState, logWavePose, logWaveTilt,
+} from './world.js';
 import { CHARACTERS, COLORS, TEAMS } from './catalog.js';
 import { AutoGraphics, GRAPHICS_LEVELS, renderPixelRatio } from './graphics.js';
 import { Particles } from './fx.js';
@@ -10,6 +14,17 @@ const WHITE = '#d9d2bc', INK = '#293b32', GOLD = '#c5a15a';
 const CAMP = { floor: '#638364', wood: '#785b40', edge: '#344839', trim: '#bba477', hazard: '#b85c37', helper: '#c5a15a', trees: '#3c654e' };
 
 export const layerFaded=(mapId,layerY,playerY)=>mapId==='triple-drop' && playerY!=null && layerY>playerY+2;
+
+const BALL_PREDICTION = .25, BALL_BLEND = .16;
+
+function ballPositionAt(sample, time) {
+  const age = THREE.MathUtils.clamp(time - sample.time, 0, BALL_PREDICTION);
+  const correction = 1 - THREE.MathUtils.smoothstep(age, 0, BALL_BLEND);
+  return {
+    x: sample.x + sample.vx * age + sample.correctionX * correction,
+    z: sample.z + sample.vz * age + sample.correctionZ * correction,
+  };
+}
 
 // 동일한 형태와 재질을 공유하여 30명이 함께 있어도 모델 비용을 줄인다.
 export class GameScene {
@@ -423,6 +438,8 @@ export class GameScene {
     this.decorations = [];
     this.obstacles = [];
     this.platforms = [];
+    this.jellyBall = null;
+    this.logWave = null;
     this.flood = null;
     this.springEffects = new Map();
     this.iceTrail = null;
@@ -561,11 +578,11 @@ export class GameScene {
     this.tree(x, y - 1.5, z, scale * 0.7);
   }
 
-  label(text, background = 'rgba(40, 63, 49, .9)', color = '#eee5cf', width = 3.1) {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 100;
+  label(text, background = 'rgba(40, 63, 49, .9)', color = '#eee5cf', width = 3.1, existing = null) {
+    const canvas = existing?.material.map.image || document.createElement('canvas');
+    if (!existing) { canvas.width = 512; canvas.height = 100; }
     const context = canvas.getContext('2d');
+    context.clearRect(0, 0, 512, 100);
     context.fillStyle = background;
     context.beginPath();
     context.roundRect(4, 4, 504, 92, 42);
@@ -575,6 +592,7 @@ export class GameScene {
     context.textAlign = 'center';
     context.textBaseline = 'middle';
     context.fillText(text, 256, 52, 450);
+    if (existing) { existing.material.map.needsUpdate = true; return existing; }
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false }));
@@ -603,6 +621,8 @@ export class GameScene {
   beginRound(startsAt) {
     this.followId = null; this.cameraReady = false;
     this.introStart = startsAt - 6000; this.introEnd = startsAt - 3000;
+    // 첫 상태 패킷 전에 이전 판의 시각으로 장치를 그리지 않게 모든 맵에서 0부터 시작합니다.
+    this.stateTime = 0; this.stateReceived = performance.now();
     this.resetFx();
   }
 
@@ -662,6 +682,127 @@ export class GameScene {
     this.content.add(group);
   }
 
+  buildJellyBall() {
+    const { home, radius } = this.course.ball;
+    if (!this.geometries.jellyBall) {
+      const geometry = this.geometries.sphere.clone(), points = geometry.attributes.position;
+      const jelly = new THREE.Color('#8158e0'), stripe = new THREE.Color('#d0baff');
+      const colors = [];
+      // 무늬가 있는 구 하나로 굴러가는 방향을 보여줍니다.
+      for (let i = 0; i < points.count; i++) {
+        const y = Math.abs(points.getY(i)), angle = Math.atan2(points.getZ(i), points.getX(i));
+        const color = y > .68 || (y < .28 && Math.cos(angle * 3) > .25) ? stripe : jelly;
+        colors.push(color.r, color.g, color.b);
+      }
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      this.geometries.jellyBall = geometry;
+    }
+    const mesh = this.mesh(this.content, 'jellyBall', '#d1baff', [home.x, radius, home.z], [radius, radius, radius],
+      { vertexColors: true, transparent: true, opacity: .78, roughness: .24, depthWrite: false });
+    const shadow = new THREE.Mesh(this.geometries.shadow, this.contactMaterial);
+    shadow.rotation.x = -Math.PI / 2; shadow.renderOrder = -2;
+    shadow.scale.setScalar(radius / .76 * .9); shadow.position.set(home.x, .04, home.z);
+    const warning = new THREE.Group();
+    warning.position.set(home.x, 0, home.z);
+    this.ring(warning, '#f4ad44', [0,.07,0], [radius + .23,radius + .23,.48], true).castShadow = false;
+    const label = this.label('공 복귀', '#58378c', '#fff4dc', 3.2);
+    label.position.y = 1.25; warning.add(label); warning.visible = false;
+    this.content.add(shadow, warning);
+    this.jellyBall = { mesh, shadow, warning, axis: new THREE.Vector3(), sample: null };
+  }
+
+  animateJellyBall(time) {
+    const { mesh, shadow, warning, axis, sample } = this.jellyBall;
+    if (!sample) return;
+    const device = this.course.ball, returning = sample.returnAt >= 0;
+    warning.visible = returning;
+    mesh.visible = shadow.visible = !returning || ballInYard(device, sample.x, sample.z);
+    const { x, z } = ballPositionAt(sample, time);
+    const dx = x - mesh.position.x, dz = z - mesh.position.z, distance = Math.hypot(dx, dz);
+    if (distance > 0 && mesh.visible) mesh.rotateOnWorldAxis(axis.set(dz / distance, 0, -dx / distance), distance / device.radius);
+    mesh.position.set(x, device.radius, z);
+    shadow.position.set(x, .04, z);
+  }
+
+  animateSprinkler(data, { water, guide, line, arrow, drops }, rotation, time) {
+    const ahead = obstaclePose(data, time + SPRINKLER_LEAD).rotation;
+    guide.rotation.y = ahead - rotation;
+    const lengthAt = angle => sprinklerReach(data, angle);
+    const length = lengthAt(rotation);
+    let forecast = lengthAt(ahead);
+    const onFloor = distance => supportAt(this.course, data.x + distance * Math.cos(ahead), data.z - distance * Math.sin(ahead), time, data.y + .12);
+    if (!onFloor(forecast)) {
+      let low = 0, high = forecast;
+      for (let i = 0; i < 4; i++) {
+        const middle = (low + high) / 2;
+        if (onFloor(middle)) low = middle;
+        else high = middle;
+      }
+      forecast = low;
+    }
+    water.scale.x = length; water.position.x = length / 2;
+    line.scale.x = forecast; line.position.x = forecast / 2;
+    arrow.position.x = forecast * .68;
+    drops.forEach((drop, i) => {
+      drop.visible = !this.calm && this.graphics.level > 0;
+      drop.position.x = (time * 8 + i * 2.9) % length;
+    });
+  }
+
+  buildLogWave() {
+    const { halfSpan } = this.course.logWave;
+    const root = new THREE.Group(), log = new THREE.Group();
+    this.mesh(log, 'cylinder', '#795135', [0,0,0], [1.15,10,1.15]).rotation.z = Math.PI / 2;
+    this.mesh(log, 'cylinder', '#d5a669', [0,0,0], [.91,10.04,.91]).rotation.z = Math.PI / 2;
+    const shadow = this.mesh(root, 'box', '#ffb64e', [0,0,0], [halfSpan * 2,.04,.6], {
+      transparent:true, opacity:.72, depthWrite:false, emissive:'#ed9d30', emissiveIntensity:.42,
+    });
+    const crest = this.mesh(root, 'box', '#89e2ed', [0,0,0], [halfSpan * 2,.11,1.05], {
+      transparent:true, opacity:.64, depthWrite:false, emissive:'#55d0e7', emissiveIntensity:.5,
+    });
+    const label = this.label('통나무 낙하! 파도 주의', '#8c4f1b', '#fff1cf', 6.8);
+    label.material.depthTest = false;
+    root.add(log, label); root.visible = false; this.content.add(root);
+    this.logWave = { root, log, shadow, crest, label };
+  }
+
+  animateLogWave(time) {
+    const lake = this.course.logWave, wave = logWavePose(lake, time);
+    const { root, log, shadow, crest, label } = this.logWave;
+    root.visible = !!wave;
+    if (!wave) return null;
+    const { x, z, dx, dz, dropX, dropZ, warning, logVisible, logY } = wave;
+    const angle = dx ? Math.PI / 2 : 0;
+    log.rotation.y = shadow.rotation.y = crest.rotation.y = angle;
+    log.visible = logVisible;
+    log.position.set(dropX, logY, dropZ);
+    shadow.visible = label.visible = warning;
+    shadow.position.set(lake.x - dx * (lake.halfSpan - .4), .1, lake.z - dz * (lake.halfSpan - .4));
+    label.position.set(shadow.position.x, 4.6, shadow.position.z);
+    crest.visible = !warning;
+    const outside = Math.abs((x - lake.x) * dx + (z - lake.z) * dz) - lake.halfSpan;
+    const height = THREE.MathUtils.lerp(.55, lake.waterY + .14, THREE.MathUtils.clamp(outside / 2, 0, 1));
+    crest.position.set(x, height, z);
+    return wave;
+  }
+
+  placeLogWaveLabel() {
+    const { label } = this.logWave, { camera } = this;
+    camera.updateMatrixWorld();
+    const point = label.position.applyMatrix4(camera.matrixWorldInverse);
+    const depth = Math.max(camera.near * 2, -point.z);
+    const viewWidth = 2 * depth / camera.projectionMatrix.elements[0];
+    const width = Math.min(6.8, viewWidth * .48);
+    label.scale.set(width, width * 100 / 512, 1);
+    point.z = -depth;
+    point.applyMatrix4(camera.projectionMatrix);
+    // 좁은 화면에서도 예고를 볼 수 있도록 낙하 지점 쪽 화면 가장자리에 붙입니다.
+    const inset = .94 - width / viewWidth;
+    point.x = THREE.MathUtils.clamp(point.x, -inset, inset);
+    point.y = THREE.MathUtils.clamp(point.y, -.83, .83);
+    point.unproject(camera);
+  }
+
   buildCourse() {
     const course = this.course;
     this.paintingCourse = true;
@@ -672,6 +813,11 @@ export class GameScene {
       group.position.set(platform.x, platform.y ?? 0, platform.z);
       group.rotation.order = "YXZ"; group.rotation.y = platform.rotation || 0;
       if (platform.rise) { group.rotation.x = -Math.atan2(platform.rise, platform.run); group.scale.z = Math.hypot(platform.run,platform.rise)/platform.run; }
+      if (platform.type === 'log-raft') {
+        this.box(group, '#a57b52', [0,-.31,0], [platform.w-.085,.62,platform.d-.085]);
+        this.content.add(group); this.platforms.push({data:platform,group});
+        return;
+      }
       if (platform.shape === 'ring') {
         const radius = platform.w / 2, inner = platform.innerRadius, arc = platform.arc, key = 'jelly-' + radius;
         if (!this.geometries[key]) {
@@ -732,15 +878,44 @@ export class GameScene {
         this.batchLocalMeshes(group); this.content.add(group); this.platforms.push({data:platform,group});
         return;
       }
+      if (platform.type === 'button' || platform.type === 'door-switch') {
+        const pad = this.box(group, '#b3df73', [0,-.015,0], [platform.w,.06,platform.d]);
+        const bar = this.box(group, GOLD, [0,.07,-platform.d/2+.3], [platform.w-.5,.06,.24]);
+        const label = this.label(platform.type === 'door-switch' ? '회전문 발판' : '벨트 역회전', INK, '#f7e8bc', 3);
+        label.position.set(0,1.25,0); group.add(label);
+        group.userData.button = {
+          pad, bar, ready: pad.material, cooling: this.material('#566345'),
+        };
+        this.content.add(group); this.platforms.push({data:platform,group});
+        return;
+      }
       const color = platform.color || (platform.type === 'ice' ? '#608983' : platform.type === 'conveyor' ? '#8b825c' : platform.type === 'mud' ? '#5a3f2b' : baseColor);
       if(platform.type==='seesaw') {
         const pivot=this.mesh(this.content,'cone',CAMP.wood,[platform.x,platform.y-1.1,platform.z],[1.4,2.2,1.4]);
         pivot.rotation.y=platform.rotation;
         const label=this.label('균형을 잡아요',INK,GOLD,4); label.position.set(0,1.6,0); group.add(label);
       }
-      if(platform.type==='float') {
-        const label=this.label('상승 뗏목',INK,GOLD,3.4); label.position.set(0,1.3,0); group.add(label);
-        for(let x=-platform.w/2+1;x<platform.w/2;x+=2) this.box(group,GOLD,[x,.07,0],[.12,.05,platform.d-.6]);
+      if (platform.capacity) {
+        const label = this.label('뗏목 0 / ' + platform.capacity, INK, WHITE, 3.8);
+        label.position.set(0, 1.5, 0); group.add(label);
+        group.userData.raft = { label, count: 0, status: '뗏목', rails: new THREE.Group() };
+        group.add(group.userData.raft.rails);
+      }
+      if (platform.type === 'crown-bridge') {
+        this.mesh(this.content, 'cylinder', CAMP.wood, [platform.x, 1.65, platform.z], [.92, 11.35, .92]);
+        const arrow = this.mesh(this.content, 'arrow', '#99e373', [platform.x, platform.y+.08, 40.95], [1.6,1,1.6]);
+        arrow.rotation.y = Math.PI;
+        this.box(this.content, CAMP.edge, [26.2,8.45,41.2], [.18,.9,.18]);
+        const lamp = this.mesh(this.content, 'sphere', '#614933', [26.2,9.05,41.2], [.4,.4,.4]);
+        const warning = this.label('곧 회전!', '#a24e28', '#fff1cf', 3.7);
+        warning.position.set(26.2,9.9,41.2); warning.visible = false; this.content.add(warning);
+        group.userData.crownBridge = {
+          arrow, lamp, warning, open: arrow.material, off: lamp.material,
+          on: this.material('#ff942f', {emissive:'#ff7b21',emissiveIntensity:.85}),
+        };
+        const stairs = this.label('바깥 계단', INK, WHITE, 3.7);
+        stairs.position.set(17.5,7.5,49.2); this.content.add(stairs);
+        this.mesh(this.content, 'arrow', GOLD, [17.5,6.08,49.2], [1.7,1,1.7]).rotation.y = -Math.PI / 2;
       }
       if(platform.type==='signal') {
         const mark=signalMarks[platform.signalGroup].clone(); mark.position.set(0,.6,0); group.add(mark);
@@ -752,13 +927,25 @@ export class GameScene {
         ? { polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -2, roughness: platform.type === 'ice' ? .34 : .82 } : {};
       this.mesh(group, 'box', color, [0, 0.016, 0], [platform.w - 0.3, 0.035, platform.d - 0.3], surfaceOptions);
       if (platform.type === 'conveyor') {
-        const velocity=conveyorVelocity(platform), cos=Math.cos(platform.rotation||0), sin=Math.sin(platform.rotation||0);
-        const direction={x:velocity.x*cos-velocity.z*sin,z:velocity.x*sin+velocity.z*cos};
         const marks=[];
         for(let x=0;x<platform.w-2;x+=3) for(let z=0;z<platform.d-2;z+=3) marks.push({x,z});
         const belt=new THREE.InstancedMesh(this.geometries.arrow,this.material('#e2c778'),marks.length);
         belt.frustumCulled=false; group.add(belt);
-        group.userData.belt={mesh:belt,marks,direction};
+        group.userData.belt={mesh:belt,marks,cos:Math.cos(platform.rotation||0),sin:Math.sin(platform.rotation||0)};
+        if (platform.reverseBy) {
+          const x = platform.axis === 'z' ? platform.w / 2 - .5 : 0;
+          const z = platform.axis === 'x' ? platform.d / 2 - .5 : 0;
+          this.box(group, CAMP.edge, [x,.6,z], [.18,1.2,.18]);
+          const lamp = this.mesh(group, 'sphere', '#614933', [x,1.3,z], [.5,.5,.5]);
+          const label = this.label('역회전!', '#a24e28', '#fff1cf', 3.6);
+          label.position.set(0,1.8,0); label.visible = false; group.add(label);
+          Object.assign(group.userData.belt, {
+            lamp, label, unlit: lamp.material,
+            lit: this.material('#ff942f', {emissive:'#ff7b21',emissiveIntensity:.85}),
+            normalMarks: belt.material, warningMarks: this.material('#ffae55'),
+            offsetX: 0, offsetZ: 0,
+          });
+        }
       }
       if (platform.type === 'mud') for (let i = 0; i < Math.round(platform.w * platform.d / 14); i++)
         this.sphere(group, '#3f2a1c', [((i * 0.618) % 1 - .5) * (platform.w - 1.4), .05, ((i * 0.377 + .2) % 1 - .5) * (platform.d - 1.4)], [.35 + i % 3 * .18, .08, .3 + i % 2 * .2]);
@@ -775,15 +962,18 @@ export class GameScene {
         for (let z = -platform.d / 2 + 1; z < platform.d / 2; z += 3) for (const side of [-1, 1]) this.box(group, '#fff9f1', [side * (platform.w / 2 - 0.16), 0.07, z], [0.12, 0.055, 1.25]);
       }
       for (const side of [-1, 1]) {
-        this.box(group, CAMP.edge, [side * (platform.w / 2 - 0.2), 0.055, 0], [0.17, 0.035, platform.d - 0.12]);
-        this.box(group, CAMP.edge, [0, 0.055, side * (platform.d / 2 - 0.2)], [platform.w - 0.12, 0.035, 0.17]);
+        const rails = group.userData.raft?.rails;
+        const railColor = rails ? GOLD : CAMP.edge, width = rails ? .30 : .17;
+        this.box(rails || group, railColor, [side * (platform.w / 2 - 0.2), 0.055, 0], [width, 0.035, platform.d - 0.12]);
+        this.box(rails || group, railColor, [0, 0.055, side * (platform.d / 2 - 0.2)], [platform.w - 0.12, 0.035, width]);
       }
+      if (group.userData.raft) this.batchLocalMeshes(group.userData.raft.rails);
       if (platform.type === 'moving' && platform.axis === 'y') {
         const label = this.label('엘리베이터', INK, GOLD, 3.4); label.position.set(0, 1.3, 0); group.add(label);
         for (const x of [-1, 1]) for (const z of [-1, 1]) this.box(this.content, CAMP.wood, [platform.x + x * (platform.w / 2 + .3), platform.y + .4, platform.z + z * (platform.d / 2 + .3)], [.28, platform.range * 2 + 2.2, .28]);
       }
       this.content.add(group);
-      if (['moving', 'float', 'disappear', 'collapse', 'sink', 'conveyor','seesaw','signal'].includes(platform.type)) {
+      if (['moving', 'float', 'disappear', 'collapse', 'sink', 'conveyor','seesaw','signal','crown-bridge'].includes(platform.type)) {
         this.batchLocalMeshes(group, [group.userData.warningBar]);
         this.platforms.push({ data: platform, group });
       }
@@ -793,7 +983,33 @@ export class GameScene {
       const group = new THREE.Group();
       const { w, h, d, type } = obstacle;
       const color = obstacle.color || ({ spinner: '#b85c37', bumper: '#b85c37', gate: '#b85c37', pendulum: '#b85c37', fan: '#c5a15a', wall: '#b85c37' })[type] || '#b85c37';
-      if (type === 'puncher') {
+      if (type === 'sprinkler') {
+        this.mesh(group, 'cylinder', '#427b81', [0,.12,0], [.52,.24,.52]);
+        const water = this.mesh(group, 'box', '#7bdced', [w/2,.23,0], [w,.095,.54], { transparent: true, opacity: .68, depthWrite: false });
+        const guide = new THREE.Group(); group.add(guide);
+        const line = this.mesh(guide, 'box', '#9be8e3', [w/2,.074,0], [w,.025,.1]);
+        const arrow = this.mesh(guide, 'arrow', '#9be8e3', [w*.6,.09,0], [.72,1,.72]);
+        arrow.rotation.y = Math.PI;
+        const drops = Array.from({length: 3}, () => this.sphere(group, '#9bddf6', [0,.3,0], [.16,.08,.09]));
+        for (const mesh of [water, line, arrow, ...drops]) mesh.castShadow = false;
+        group.userData.sprinkler = { water, guide, line, arrow, drops };
+      } else if (type === 'turn-door') {
+        const front = w/2+obstacle.offset, back = w-front;
+        this.box(group, '#ae623b', [front/2,h/2,0], [front,h,d]);
+        this.box(group, '#8d5136', [-back/2,h/2,0], [back,h,d]);
+        this.box(group, GOLD, [obstacle.offset,h-.2,0], [w,.24,d+.05]);
+        this.mesh(group, 'cylinder', CAMP.edge, [0,h/2,0], [.58,h,.58]);
+        const lamp = this.sphere(group, '#654a32', [0,h+.25,0], [.42,.38,.42]);
+        const signs = ['↷ 시계 방향 회전', '↶ 반시계 방향 회전'].map(message => {
+          const label = this.label(message, INK, '#ffe39b', 5);
+          label.position.y = h+1.4; label.visible = false; group.add(label);
+          return label;
+        });
+        group.userData.turnDoor = { lamp, signs, off: lamp.material, on: this.material('#ffb13c', { emissive: '#ff8b24', emissiveIntensity: .9 }) };
+      } else if (obstacle.fence) {
+        this.box(group, '#856246', [0,h/2,0], [w,h,d]);
+        this.box(group, '#c7a376', [0,h-.07,0], [w,.14,d+.06]);
+      } else if (type === 'puncher') {
         // 받침은 제자리에 두고 주먹 부분만 튀어나옵니다.
         const along = obstacle.axis === 'x' ? 'x' : 'z', face = obstacle.dir || 1;
         const base = { x: obstacle.x, z: obstacle.z }; base[along] -= face * (w / 2 + .45);
@@ -876,7 +1092,7 @@ export class GameScene {
         this.content.add(warning); group.userData.warning=warning;
       }
       this.content.add(group);
-      this.batchLocalMeshes(group);
+      this.batchLocalMeshes(group, group.userData.sprinkler?.drops);
       this.obstacles.push({ data: obstacle, group });
     }
     for (const [i,checkpoint] of course.checkpoints.entries()) {
@@ -929,6 +1145,8 @@ export class GameScene {
     this.particles = new Particles(this.geometries.box, this.fxMaterial);
     this.content.add(this.particles.mesh);
     this.paintingCourse = false;
+    if (course.ball) this.buildJellyBall();
+    if (course.logWave) this.buildLogWave();
     this.batchStaticMeshes();
   }
 
@@ -990,11 +1208,21 @@ export class GameScene {
 
   updateState(state) {
     if (!state) return;
-    if(this.course) this.course.collapsed = state.collapsed || {};
+    if(this.course) this.course.collapsed = state.collapsed || (this.course.ball ? this.course.collapsed : {});
     const ids=new Set((state.players||[]).map(p=>p.id));
     for(const [id,p] of this.players) if(!ids.has(id)) { p.group.visible=false; p.shadow.visible=false; p.ring.visible=false; p.target=null; p.current=null; }
     this.stateTime = Number.isFinite(state.time) ? state.time : this.stateTime;
     this.stateReceived = performance.now();
+    if (this.jellyBall) {
+      const ball = this.jellyBall, previous = ball.sample, next = jellyBallState(this.course);
+      const reset = !previous || (previous.returnAt >= 0 && next.returnAt < 0);
+      const shown = reset ? next : ballPositionAt(previous, this.stateTime);
+      ball.sample = { ...next, time: this.stateTime, correctionX: shown.x - next.x, correctionZ: shown.z - next.z };
+      if (reset) {
+        ball.mesh.position.set(next.x, this.course.ball.radius, next.z);
+        ball.mesh.quaternion.identity();
+      }
+    }
     for (const player of state.players || []) {
       const rendered = this.players.get(player.id);
       if (!rendered || rendered.target===player) continue;
@@ -1005,7 +1233,8 @@ export class GameScene {
       if (rendered.target && state.epoch === this.fxEpoch) this.playEvents(rendered, rendered.target, player);
       rendered.target = player;
       const floor=player.grounded? supportAt(this.course,player.x,player.z,state.time,player.y+.1):null;
-      rendered.drift = floor?.type==='conveyor'?conveyorVelocity(floor):floor?.type==='rotating'?{x:(player.z-floor.z)*floor.speed,z:-(player.x-floor.x)*floor.speed}:null;
+      rendered.drift = floor?.type==='conveyor'?conveyorVelocity(floor,this.stateTime,this.course.collapsed):floor?.type==='rotating'?{x:(player.z-floor.z)*floor.speed,z:-(player.x-floor.x)*floor.speed}:null;
+      rendered.bridge = floor?.type === 'crown-bridge' ? floor : null;
       rendered.group.visible = !player.eliminated;
       if (!rendered.current || Math.abs(rendered.current.z - player.z) > 15 || Math.abs(rendered.current.y - player.y) > 12) {
         rendered.current = { x: player.x, y: player.y, z: player.z, yaw: player.yaw || 0 };
@@ -1074,11 +1303,20 @@ export class GameScene {
     } else if (this.course) {
       const elapsed = Math.min((now - this.stateReceived) / 1000, 0.2);
       const serverTime = this.stateTime + elapsed;
+      if (this.jellyBall) this.animateJellyBall(this.stateTime + (now - this.stateReceived) / 1000);
+      const wave = this.logWave ? this.animateLogWave(serverTime) : null;
       for (const { data, group } of this.obstacles) {
         const pose = obstaclePose(data, serverTime, this.course);
         group.position.set(pose.x, pose.y ?? data.y ?? 0, pose.z);
         group.rotation.y = pose.rotation || 0;
         group.visible = pose.active !== false;
+        if (group.userData.sprinkler) this.animateSprinkler(data, group.userData.sprinkler, pose.rotation, serverTime);
+        if (group.userData.turnDoor) {
+          const { lamp, signs, on, off } = group.userData.turnDoor;
+          lamp.material = pose.speed || (pose.warning && (this.calm || Math.floor(serverTime * 6) % 2)) ? on : off;
+          signs[0].visible = pose.warning && pose.direction < 0;
+          signs[1].visible = pose.warning && pose.direction > 0;
+        }
         if(data.type==='cushion') {
           const age=(now-(this.springEffects.get(data.id)??-Infinity))/1000;
           const pulse=age<.65?Math.sin(age/.65*Math.PI)*Math.exp(-age*2):0;
@@ -1102,7 +1340,34 @@ export class GameScene {
       const focus=this.players.get(this.followId || this.playerId)?.target;
       for (const { data, group } of this.platforms) {
         const pose=platformPose(data,serverTime,this.course.collapsed,this.course); group.position.set(pose.x,pose.y,pose.z);
+        if (data.type === 'log-raft') {
+          const tilt = logWaveTilt(data, wave);
+          group.rotation.x = (wave?.dz ?? 0) * tilt;
+          group.rotation.z = -(wave?.dx ?? 0) * tilt;
+        }
         if(data.type==='rotating') group.rotation.y=pose.rotation;
+        if (group.userData.crownBridge) {
+          const { arrow, lamp, warning, open, off, on } = group.userData.crownBridge;
+          const flash = this.calm || Math.floor(serverTime * 6) % 2;
+          group.rotation.y = pose.rotation;
+          warning.visible = pose.warning;
+          lamp.material = pose.turning || (pose.warning && flash) ? on : off;
+          arrow.material = pose.warning ? (flash ? on : off) : pose.toSummit && !pose.turning ? open : off;
+        }
+        if (group.userData.raft) {
+          const view = group.userData.raft;
+          const { depth, count, overloaded } = raftState(data, this.course.collapsed);
+          const flash = this.calm || Math.floor(serverTime * 5) % 2;
+          const color = overloaded ? (flash ? '#ff942f' : '#a24e28') : depth > 0 ? '#82dc78' : GOLD;
+          view.rails.children[0].material = this.material(color, overloaded ? {emissive:color,emissiveIntensity:.55} : {});
+          const status = overloaded ? '과적' : depth > 0 ? '복구' : '뗏목';
+          if (view.count !== count || view.status !== status) {
+            const background = overloaded ? '#7b3125' : depth > 0 ? '#315b37' : INK;
+            this.label(status + ' ' + count + ' / ' + data.capacity, background, WHITE, 3.8, view.label);
+            view.count = count;
+            view.status = status;
+          }
+        }
         if(data.type==='seesaw') {
           group.rotation.z=Math.atan2(pose.rise,pose.run);
           group.scale.x=Math.hypot(pose.run,pose.rise)/pose.run;
@@ -1112,14 +1377,36 @@ export class GameScene {
           group.userData.fabric.position.y=age<.6?-.3*Math.sin(age/.6*Math.PI)*Math.exp(-age*2):0;
         }
         if(group.userData.belt) {
-          const {mesh,marks,direction}=group.userData.belt, matrix=this.beltMatrix;
+          const belt=group.userData.belt, {mesh,marks,cos,sin}=belt, matrix=this.beltMatrix;
+          const velocity=conveyorVelocity(data,serverTime,this.course.collapsed);
+          const direction=belt.direction={x:velocity.x*cos-velocity.z*sin,z:velocity.x*sin+velocity.z*cos};
           const w=data.w-2,d=data.d-2;
+          let offsetX=direction.x*serverTime, offsetZ=direction.z*serverTime;
+          if (data.reverseBy) {
+            const {warning,reversed}=beltReversal(data,serverTime,this.course.collapsed);
+            belt.lamp.material = reversed || (warning && (this.calm || Math.floor(serverTime * 6) % 2)) ? belt.lit : belt.unlit;
+            belt.label.visible = warning;
+            mesh.material = warning ? belt.warningMarks : belt.normalMarks;
+            // 방향을 바꿀 때 화살표가 위치를 건너뛰지 않게 이동량을 이어갑니다.
+            offsetX=belt.offsetX=(belt.offsetX+direction.x*dt)%w;
+            offsetZ=belt.offsetZ=(belt.offsetZ+direction.z*dt)%d;
+          }
           matrix.rotation.set(0,Math.atan2(direction.x,direction.z),0); matrix.scale.set(1,1,1);
           marks.forEach((mark,i)=>{
-            matrix.position.set(((mark.x+direction.x*serverTime)%w+w)%w-w/2,.09,((mark.z+direction.z*serverTime)%d+d)%d-d/2);
+            matrix.position.set(((mark.x+offsetX)%w+w)%w-w/2,.09,((mark.z+offsetZ)%d+d)%d-d/2);
             matrix.updateMatrix(); mesh.setMatrixAt(i,matrix.matrix);
           });
           mesh.instanceMatrix.needsUpdate=true;
+        }
+        if (group.userData.button) {
+          const {pad,bar,ready,cooling}=group.userData.button;
+          const door = data.type === 'door-switch' ? this.course.door : null;
+          const {cooldown}=door ? turnDoorState(door,serverTime,this.course.collapsed) : beltReversal(data,serverTime,this.course.collapsed);
+          pad.material = cooldown > 0 ? cooling : ready;
+          bar.visible = cooldown > 0;
+          const width=data.w-.5;
+          bar.scale.x=width*Math.min(1,cooldown/(door ? DOOR_LOCKOUT : BELT_COOLDOWN));
+          bar.position.x=(bar.scale.x-width)/2;
         }
         if (['disappear','collapse','sink','signal'].includes(data.type)) {
           const timing = platformTiming(data, serverTime, this.course.collapsed, this.course.seed);
@@ -1144,9 +1431,16 @@ export class GameScene {
         const target = player.target, current = player.current;
         const age=Math.max(0,serverTime-(target.sampleTime??this.stateTime));
         const extrapolate = !target.finished && !target.eliminated && !target.bumpTime ? Math.min(age,.16) : 0;
-        current.x += (target.x + ((target.vx || 0)+(player.drift?.x||0)) * extrapolate - current.x) * alpha;
+        let bridgeX = 0, bridgeZ = 0;
+        if (player.bridge && extrapolate) {
+          const turn = crownBridgeState((target.sampleTime ?? this.stateTime) + extrapolate).rotation - player.bridge.rotation;
+          const dx = target.x - player.bridge.x, dz = target.z - player.bridge.z;
+          bridgeX = dx * (Math.cos(turn) - 1) + dz * Math.sin(turn);
+          bridgeZ = dz * (Math.cos(turn) - 1) - dx * Math.sin(turn);
+        }
+        current.x += (target.x + bridgeX + ((target.vx || 0)+(player.drift?.x||0)) * extrapolate - current.x) * alpha;
         current.y += (target.y + (target.vy || 0) * extrapolate - current.y) * alpha;
-        current.z += (target.z + ((target.vz || 0)+(player.drift?.z||0)) * extrapolate - current.z) * alpha;
+        current.z += (target.z + bridgeZ + ((target.vz || 0)+(player.drift?.z||0)) * extrapolate - current.z) * alpha;
         const angle = Math.atan2(Math.sin((target.yaw || 0) - current.yaw), Math.cos((target.yaw || 0) - current.yaw));
         current.yaw += angle * alpha;
         player.group.position.set(current.x, current.y, current.z);
@@ -1241,6 +1535,7 @@ export class GameScene {
           });
         }
       }
+      if (wave?.warning) this.placeLogWaveLabel();
       this.particles?.update(dt);
       for (const player of this.players.values()) {
         const distance = this.camera.position.distanceTo(player.group.position);
