@@ -344,11 +344,19 @@ Render 배포 후 공개 파일이 로컬 구현과 일치하는 것을 확인�
 
 `/opt/camp-jelly`에서 `compose.yaml`로 게임 서버 1개와 Caddy HTTPS 프록시를 실행합니다. 게임 포트 3000은 외부에 게시하지 않고 80/443만 전체 공개합니다. SSH는 Lightsail 브라우저 접속으로 제한했으며 배포에 사용한 CloudShell IP 허용은 제거했습니다. SSH 암호 접속은 비활성화되어 있습니다. 임시 SSH 인증서는 CloudShell에서만 사용하고 작업 종료 시 삭제합니다. 서버에는 GitHub 토큰이나 AWS 영구 액세스 키를 저장하지 않았습니다.
 
-Caddy 인증서는 Docker 볼륨에 보존되며 서비스는 재부팅 후 자동 시작합니다. 로그 보관 크기를 제한합니다. 48kbps 음원·바이너리 통신·정적 파일 압축과 캐시를 유지합니다. 게임 소스 배포 기준은 `d4c18bd`(2026-12-01, 타격감 연출·돌발 규칙 룰렛)입니다. 이전 기준은 `c907f13`(2026-11-11), `7902d2d`(2026-10-30), `4e49c3c`(2026-10-27), `fa03efe`(2026-10-22), `24d7d9b`(2026-10-19), `7cbfbcd`(2026-10-14), `f6127bc`(2026-10-07)입니다. [deploy/DEPLOY_AWS.md](deploy/DEPLOY_AWS.md)의 `deploy/pack.sh`·`deploy/cloudshell-deploy.sh`로 배포했으며, 서버 안에서 새 이미지의 `npm test` 통과를 확인한 뒤 게임 컨테이너만 교체했습니다. 기존 `.env`와 공유 프록시의 `/opt/camp-paint/deploy/Caddyfile.gateway`, `/opt/camp-paint/deploy/proxy.override.yaml`은 수정하지 않았으며 Caddy를 재시작하거나 reload하지 않았습니다. 최신 배포 전 소스는 `backups/pre-c907f13-20261111T041328.tar.gz`, 실행 이미지는 `camp-jelly-game:rollback-20261111T041328`로 백업했습니다.
+Caddy 인증서는 Docker 볼륨에 보존되며 서비스는 재부팅 후 자동 시작합니다. 로그 보관 크기를 제한합니다. 48kbps 음원·바이너리 통신·정적 파일 압축과 캐시를 유지합니다. 게임 소스 배포 기준은 `807338f`(2026-12-02, 맵 장치 7종)입니다. 이전 기준은 `d4c18bd`(2026-12-01), `c907f13`(2026-11-11), `7902d2d`(2026-10-30), `4e49c3c`(2026-10-27), `fa03efe`(2026-10-22), `24d7d9b`(2026-10-19), `7cbfbcd`(2026-10-14), `f6127bc`(2026-10-07)입니다. [deploy/DEPLOY_AWS.md](deploy/DEPLOY_AWS.md)의 `deploy/pack.sh`·`deploy/cloudshell-deploy.sh`로 배포했으며, 서버 안에서 새 이미지의 `npm test` 통과를 확인한 뒤 게임 컨테이너만 교체했습니다. 기존 `.env`와 공유 프록시의 `/opt/camp-paint/deploy/Caddyfile.gateway`, `/opt/camp-paint/deploy/proxy.override.yaml`은 수정하지 않았으며 Caddy를 재시작하거나 reload하지 않았습니다. 최신 배포 전 소스는 `backups/pre-807338f-20261202T045806.tar.gz`, 실행 이미지는 `camp-jelly-game:rollback-20261202T045806`로 백업했습니다.
 
 2026-09-29 배포에서는 캠프 젤리의 HSTS를 추가했으며 다른 사이트 경로를 유지했습니다. 당시 백업 이름은 `backups/pre-b68c817.tar.gz`, `backups/Caddyfile.gateway-pre-b68c817`, `camp-jelly-game:pre-b68c817`입니다.
 
 ### 검증
+
+#### 2026-12-02 배포 검증 (807338f, 맵 장치 7종)
+
+- 기능 브랜치 `feat/dynamic-map-devices`의 `807338f`를 `deploy/pack.sh`로 묶었습니다(패키지 sha256 `593909ef…013ca0a0`). 패키지 안 `npm test`와 서버 안 새 game 이미지의 `npm test`가 각각 **191개 통과, 실패 0개**였습니다. CloudShell에 올린 패키지·배포 스크립트 해시가 로컬과 같았습니다.
+- 첫 실행은 3000번 포트 연결 1개로 `EXIT=8` 멈춤(서버 변경 없음, `ACCESS_RESTORED`). 사용자 확인 후 `--force`로 다시 실행해 교체했습니다. 교체 직전 연결 수는 0개였습니다.
+- `camp-jelly-game-1` `(healthy)`, `JELLY_HTTP=200`, `PAINT_HTTP=200`, `DEPLOYED=807338f`, `ACCESS_RESTORED`(SSH 규칙 `lightsail-connect`·`lightsail-connect-ipv6`만 유지), `EXIT=0`을 확인했습니다. 공유 프록시는 재시작하지 않았습니다.
+- 운영의 `index.html`·`app.js`·`world.js`·`courses.js`·`scene.js`·`network.js` 6개 파일이 커밋 `807338f`와 바이트 단위로 같습니다. 공개 화면에서 첫 화면·3D 캐릭터를 확인했습니다.
+- 백업은 `/opt/camp-jelly/backups/pre-807338f-20261202T045806.tar.gz`, 복구 이미지는 `camp-jelly-game:rollback-20261202T045806`입니다.
 
 #### 2026-12-01 배포 검증 (d4c18bd, 타격감 연출·돌발 규칙 룰렛)
 
