@@ -3,28 +3,28 @@ const palette = (floor, sky = '#8d9c8b', accent = '#b85c37') => ({ floor, sky, a
 const map = (id, name, emoji, difficulty, description, tags, colors, rules = ['race'], final = false) => ({ id, name, emoji, difficulty, description, subtitle: tags.join(' · '), tags, colors, rules, final, maxPlayers: 30 });
 export const MAPS = [
   map('jelly-garden', '젤리 정원', '🌷', 1, '번호 깃발을 지나세요. 스프링클러가 지나간 틈에 안쪽을 달리거나 바깥 울타리 뒤로 돌아가세요.', ['S자 산책길', '회전 스프링클러'], palette('#638364')),
-  map('spin-city', '빙글빙글 시티', '🌀', 2, '두 배 빠른 원판은 가장자리로 밀어내요! 안쪽으로 버티다가 원하는 출구에서 내리세요.', ['원심력 원판', '회전봉'], palette('#5d7553'), ['race', 'survival'], true),
+  map('spin-city', '빙글빙글 시티', '🌀', 2, '원판은 가장자리로 밀어내요! 레이스에서는 출구 타이밍을 맞추고, 생존전에서는 중앙을 가로지르는 범퍼를 피하세요.', ['원심력 원판', '회전봉'], palette('#5d7553'), ['race', 'survival'], true),
   map('cloud-hop', '구름 징검다리', '☁️', 2, '화살표 트램펄린이 바로 다음 섬으로 보내줘요. 방향을 맞춰 밟고 착지하세요.', ['공중 섬', '방향성 트램펄린'], palette('#799075')),
   map('ice-express', '아이스 익스프레스', '🧊', 2, '손을 떼도 쭉 미끄러져요. U자 코너 전에 반대 방향으로 브레이크를 잡으세요.', ['드리프트 빙판', '이동 장애물'], palette('#4c7a78', '#8b9d96')),
-  map('neon-factory', '숲속 팩토리', '⚙️', 2, '첫 직선 왼쪽 버튼을 밟으면 앞쪽 벨트가 뒤집혀요! 주황불이 켜지면 화살표를 보거나 옆 통로로 피하세요.', ['역회전 버튼', '압축기'], palette('#637665', '#697d72', '#c5a15a')),
+  map('neon-factory', '숲속 팩토리', '⚙️', 2, '직선마다 가운데 버튼이 있어요. 밟으면 1.5초 뒤 그 직선의 벨트가 4초간 뒤집혀요. 가장자리로 달리면 버튼을 피할 수 있어요.', ['직선마다 역회전 버튼', '압축기'], palette('#637665', '#697d72', '#c5a15a')),
   map('wind-valley', '바람 골짜기', '🌬️', 2, '지그재그 능선을 따라가요. 바람을 맞으면 바위 뒤에서 숨을 고르세요.', ['지그재그 능선', '돌풍'], palette('#8c835c', '#a4a18b')),
   map('door-festival', '문 열려라 축제', '🚪', 1, '가운데는 빠른 지름길이에요. 발판을 밟으면 회전문이 돌아요. 지름길이 막히면 옆 골목으로 달리세요.', ['발판 회전문', '세 갈래 길'], palette('#8c9369', '#a3a58b')),
   map('pendulum-port', '진자 항구', '⚓', 2, '옆으로 뻗은 부두와 왕복 뗏목을 건너요. 진자가 지나간 뒤 출발하세요.', ['가로 부두', '왕복 뗏목'], palette('#5a7c72', '#889d96')),
   map('blink-trail', '반짝 사라진 길', '✨', 3, '밟은 발판은 주황색으로 변한 뒤 사라져요. 레이스에서는 잠시 후 돌아와요.', ['밟으면 붕괴', '타일 광장'], palette('#637f68', '#596d60', '#c5a15a'), ['race', 'survival'], true),
   map('candy-climb', '도토리 전망대', '🍬', 2, '전망대를 감아 오르는 경사길이에요. 위층으로 올라가 정상에서 완주하세요.', ['입체 오르막', '나선 동선'], palette('#928468', '#a4a18d')),
-  map('pinball-park', '핀볼 파크', '🎯', 2, '번호 깃발을 차례로 지나세요. 길을 막는 젤리공은 돌아가거나 함께 밀 수 있어요.', ['대형 젤리공', '탄성 쿠션', '트램펄린'], palette('#638663', '#929f86', '#c5a15a')),
+  map('pinball-park', '핀볼 파크', '🎯', 2, '번호 깃발을 차례로 지나세요. 슬라이딩으로 젤리공을 세게 쳐서 상대를 날려 보내거나 굴러오는 공을 피해 달리세요.', ['슬라이딩 젤리공', '탄성 쿠션', '트램펄린'], palette('#638663', '#929f86', '#c5a15a')),
   map('chaos-crown', '왕관 대소동', '👑', 3, '정상 직전 초록 화살표가 켜지면 다리를 건너세요. 다리가 돌아가면 바깥 계단으로도 오를 수 있어요.', ['회전 다리', '바깥 계단'], palette('#6d7d58', '#7d8d7b'), ['race'], true),
   map('leaf-square', '낙엽 마당', '🍂', 2, '발판을 밟으면 1초 뒤 사라져요. 빈자리로 움직이며 마지막까지 버티세요.', ['생존', '발판 붕괴'], palette('#988357', '#929780', '#b85c37'), ['survival'], true),
   map('log-lake', '통나무 호수', '🪵', 2, '통나무 낙하 예고가 뜨면 어느 변에서 파도가 오는지 보세요. 파도를 점프로 넘거나 지나간 뗏목으로 옮기세요.', ['생존', '굴러오는 통나무', '낙하 파도'], palette('#658572', '#81968b'), ['survival'], true),
-  map('storm-island', '폭풍 섬', '🌪️', 3, '돌풍과 움직이는 벽이 밀어내요. 가장자리 발판은 경고 후 물에 잠겨요.', ['생존', '좁아지는 섬'], palette('#778365', '#7a8a80', '#c5a15a'), ['survival'], true),
+  map('storm-island', '폭풍 섬', '🌪️', 3, '섬 둘레를 도는 선풍기의 바람을 피해 옆으로 움직이세요. 바깥이 잠긴 뒤에도 가운데 발판이 주기적으로 물에 잠겨요.', ['공전하는 돌풍', '침수되는 발판'], palette('#778365', '#7a8a80', '#c5a15a'), ['survival'], true),
   map('tide-tiles', '물결 징검마당', '🌊', 2, '초록 발판을 골라 점프하세요. 주황색 발판은 1초 뒤 잠겨요.', ['생존', '주기적인 침수'], palette('#4f7f77', '#8b9d96', '#c5a15a'), ['survival'], true),
   map('rocket-road', '로켓 고속도로', '🚀', 2, '부스터는 약 네 배 멀리 날려요! 정면으로 밟아 다음 직선에 착지하고 펀치 경고를 피하세요.', ['장거리 부스터', '펀치 벽'], palette('#6f7a6a', '#9aa39a', '#d08a3a')),
-  map('choco-swamp', '초코 진흙탕', '🍫', 3, '진흙 위는 느리고 점프도 낮아요. 커다란 소용돌이가 진흙까지 끌어당기니 멈추지 말고 비스듬히 버티며 달리세요.', ['끈적 진흙', '소용돌이'], palette('#6e7d5c', '#93998a', '#a0663c')),
+  map('choco-swamp', '초코 진흙탕', '🍫', 3, '빠른 마른 길은 소용돌이 바로 옆을 지나고, 먼 쪽은 진흙이라 느려요. 진흙에서도 멈추지 말고 비스듬히 버티며 달리세요.', ['느린 진흙길', '빠른 소용돌이길'], palette('#6e7d5c', '#93998a', '#a0663c')),
   map('tiptoe-bridge', '진짜 발판 찾기', '🔍', 3, '똑같아 보여도 대부분 가짜 발판! 밟으면 바로 떨어져요. 앞사람이 지나간 길을 기억하세요.', ['가짜 발판', '기억력'], palette('#5f7b80', '#8fa0a3', '#c5a15a'), ['race'], true),
   map('sky-tower', '하늘 엘리베이터', '🛗', 2, '경사길로 돌아 올라가도 되고, 가운데 엘리베이터를 타면 지름길! 타이밍을 맞춰 올라타세요.', ['엘리베이터', '입체 지름길'], palette('#6a7f86', '#a7b4b6', '#c5a15a')),
-  map('lava-rise', '용암 피라미드', '🌋', 3, '분화 경고를 보면 바깥 뗏목으로 피하세요. 뗏목에 4명부터 가라앉으니 빈 뗏목이나 높은 단으로 옮겨요.', ['정상 분화', '정원 3명 뗏목'], palette('#7c6d58', '#a08c7c', '#e0612f'), ['survival'], true),
+  map('lava-rise', '용암 피라미드', '🌋', 3, '주황 경고가 뜨면 정상과 3단이 함께 잠겨요. 낮은 단은 용암이 차오르고, 뗏목은 범퍼를 피하며 3명까지만 버틸 수 있어요.', ['상층 동시 분화', '정원 3명 뗏목'], palette('#7c6d58', '#a08c7c', '#e0612f'), ['survival'], true),
   map('triple-drop', '3층 붕괴 탑', '🥞', 3, '밟은 발판은 사라지고 아래층으로 떨어져요. 위층은 화면에서 숨겨져 내 층이 보여요. 3층을 모두 잃으면 탈락!', ['생존', '3층 붕괴'], palette('#8a7f60', '#9b9f93', '#c5a15a'), ['survival'], true),
-  map('whirlpool-bay', '소용돌이 만', '🐙', 3, '더 강해진 중심 흡입! 바깥으로 달려 버티고 낮게 도는 막대는 점프로 넘으세요. 선착장은 15초, 바깥 고리는 40초부터 잠겨요.', ['생존', '강한 소용돌이'], palette('#4d7a7d', '#86a0a0', '#c5a15a'), ['survival']),
+  map('whirlpool-bay', '소용돌이 만', '🐙', 3, '8초 안에 선착장을 떠나세요! 바깥으로 달려 소용돌이에 맞서고 낮게 도는 막대는 점프로 넘으세요. 바깥 고리는 40초부터 잠겨요.', ['8초 선착장', '강한 소용돌이'], palette('#4d7a7d', '#86a0a0', '#c5a15a'), ['survival']),
   map('punch-arena', '펀치 링', '🥊', 3, '사방에서 펀치가 튀어나와요! 모서리 부스터는 탈출용이지만 잘못 타면 밖으로 날아가요. 막판엔 바깥 줄이 잠겨요.', ['생존', '펀치 벽'], palette('#7a7460', '#9d9a8c', '#d0603f'), ['survival']),
   map('seesaw-trail', '시소 숲길', '⚖️', 2, '좌우 무게 차이가 남으면 계속 기울어요! 균형을 잡으면 현재 기울기를 유지해요.', ['좌우 시소', '균형 잡기'], palette('#6e8762', '#94a08b', '#c5a15a')),
   map('signal-square', '신호등 광장', '🚦', 2, '매번 바뀌는 색·모양의 발판으로! 이동 시간이 점점 짧아지고 나머지 바닥이 열려요.', ['생존', '색·모양 신호'], palette('#718477', '#97a398', '#c5a15a'), ['survival'], true),
@@ -86,39 +86,55 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
       if (collapse) Object.assign(tile, { type: 'collapse', delay: 1, recover: 0 });
       if (info.id === 'log-lake') tile.type = 'log-raft';
       if (info.id === 'tide-tiles') Object.assign(tile, { type: 'disappear', period: 6, phase: (col + row) % 3 * 1.8, warmup: 5 });
-      if (info.id === 'storm-island') Object.assign(tile, { type: 'sink', sinkAt: 18 + edge * 18 });
+      if (info.id === 'storm-island') {
+        if (edge === 0) Object.assign(tile, { type: 'sink', sinkAt: 18 });
+        else if (row === 2 && col === 2) Object.assign(tile, { type: 'disappear', warmup: 21, period: 10, phase: 6, warningDuration: 1.5 });
+        else if ((row - 2) * (col - 2) > 0) Object.assign(tile, { type: 'sink', sinkAt: 36 });
+      }
       if (info.id === 'signal-square') {
         const signalGroup=(row % 2) * 2 + col % 2;
         Object.assign(tile, { type:'signal', signalGroup, color:SIGNALS[signalGroup].color });
       }
     }
-    if (info.id === 'spin-city') { c.platforms = []; Object.assign(turntable(0,6,29,1.1),{fling:9}); spin(0, 6, 22, .85); spin(0, 6, 19, -.7, 2.1); }
+    if (info.id === 'spin-city') {
+      c.platforms = []; Object.assign(turntable(0,6,29,1.1),{fling:9});
+      spin(0, 6, 22, .85); spin(0, 6, 19, -.7, 2.1);
+      bumper(0, 6, { axis: 'x', range: 8, speed: 1.35 });
+    }
     if (info.id === 'log-lake') {
       log(0, 6, 23, 'z', 14); c.obstacles.at(-1).speed = 1.35;
       o('log', 0, 6, 1.2, 23, 1, { axis: 'x', range: 14, speed: 1.05, phase: 1.9 });
       c.logWave = { x:0, z:6, halfSpan:size * 4.8 / 2, waterY:-3.925 };
     }
-    if (info.id === 'storm-island') { fan(0, 6, 24, 24, 100); o('slider', 0, 6, 1, 15, 2, { range: 10, speed: .6 }); }
+    if (info.id === 'storm-island') {
+      o('fan', 0, 6, 8, 36, 6, { force: 135, axis: 'z', orbitRadius: 20, speed: Math.PI / 6 });
+      o('slider', 0, 6, 1, 8, 2, { range: 10, speed: .6 });
+    }
     if (info.id === 'tide-tiles') spin(0, 6, 17, .6);
     if (info.id === 'signal-square') spin(0, 6, 22, .55);
     if (info.id === 'lava-rise') {
       // 출발 줄은 가장 낮은 바깥 단에 있고, 가운데로 갈수록 1.5씩 높아집니다.
-      p(0, 27, 52, 52); p(0, 27, 32, 32, 1.5); p(0, 27, 20, 20, 3); p(0, 27, 8, 8, 4.5,{type:'disappear',warmup:15,period:9});
-      const raftRoutes = [[0, 9, 'x', Math.PI / 2], [0, 45, 'x', 2], [-18, 27, 'z', 1], [18, 27, 'z', 3]];
-      c.rafts = raftRoutes.map(([x, z], index) => {
+      const eruption = { type: 'disappear', warmup: 20, period: 12, warningDuration: 1.8 };
+      p(0, 27, 52, 52); p(0, 27, 32, 32, 1.5);
+      const third = p(0, 27, 20, 20, 3, eruption), summit = p(0, 27, 8, 8, 4.5, eruption);
+      const raftRoutes = [[0, 9, 'z', 0], [0, 45, 'z', 2], [-18, 27, 'x', 1], [18, 27, 'x', 3]];
+      c.rafts = raftRoutes.map(([x, z, axis, phase], index) => {
         const raft = p(x, z, x ? 16 : 8, x ? 8 : 16, 0, {type:'float', clearance:.65, capacity:3, loadKey:'p' + (60100 + index)});
         // 탑승 인원도 기존 발판 델타를 사용해 원거리에서도 정확히 표시합니다.
         c.collapsed[raft.id] = c.collapsed[raft.loadKey] = 0;
+        // 좁은 방향의 양쪽을 엇갈려 훑어 같은 자리에 계속 머물 수 없게 합니다.
+        for (const side of [-1, 1]) {
+          const offset = side * 2.1;
+          bumper(x + (axis === 'z' ? offset : 0), z + (axis === 'x' ? offset : 0),
+            { axis, w: 3.5, d: 3.5, range: 7, speed: .7, phase: phase + (side === 1 ? Math.PI : 0), float: true, clearance: raft.clearance, raftId: raft.id });
+        }
         return raft;
       });
-      // 정상 분화 때는 수위를 따라 오르는 바깥 뗏목으로 피할 수 있습니다.
-      c.flood = { start: 6, rate: .12, from: -1, max: 4.2, color: '#e0612f' };
-      o('wall', 0, 27, 1.6, 1.6, 3, { y: 4.5 }); spin(0, 27, 9, 1.25, 4.75);
-      for (const [z, phase] of [[19.5, 0], [34.5, 2]]) bumper(0, z, { axis: 'x', range: 7, speed: 1.1, y: 3, phase });
-      for (const [i, [x, z, axis, phase]] of raftRoutes.entries()) {
-        const { id, clearance } = c.rafts[i];
-        bumper(x, z, { axis, range:7, speed:.7, phase, float:true, clearance, raftId:id });
-      }
+      // 3단은 분화가 끝날 때마다 수면 위로 돌아옵니다.
+      c.flood = { start: 6, rate: .12, from: -1, max: 2.8, color: '#e0612f' };
+      o('wall', 0, 27, 1.6, 1.6, 3, { y: 4.5, platformId: summit.id });
+      spin(0, 27, 9, 1.25, 4.75).platformId = summit.id;
+      for (const [z, phase] of [[19.5, 0], [34.5, 2]]) bumper(0, z, { axis: 'x', range: 7, speed: 1.1, y: 3, phase, platformId: third.id });
       for (const [x, z] of [[0, 14], [0, 40]]) bumper(x, z, { axis: 'x', range: 10, speed: -.9, y: 1.5, phase: 1 });
     }
     if (info.id === 'triple-drop') {
@@ -131,8 +147,8 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
       }
     }
     if (info.id === 'whirlpool-bay') {
-      // 선착장에서 출발해 20초 안에 소용돌이 만으로 건너가야 합니다.
-      for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) p((col - 1) * 4.8, .8 + row * 4.8, 4.8, 4.8, 0, { type: 'sink', sinkAt: 15 });
+      // 선착장에서 출발해 8초 안에 소용돌이 만으로 건너가야 합니다.
+      for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) p((col - 1) * 4.8, .8 + row * 4.8, 4.8, 4.8, 0, { type: 'sink', sinkAt: 8 });
       // 바깥 고리는 40초부터 차례로 잠겨 막판에는 소용돌이 가까이에서 버텨야 합니다.
       for (let row = 0; row < 7; row++) for (let col = 0; col < 7; col++) {
         const ring = Math.max(Math.abs(row - 3), Math.abs(col - 3));
@@ -223,22 +239,19 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
       }
       case 'ice-express':
         route([[0,6],[0,48],[28,48],[28,12],[52,12]], 15, {type:'ice'});
-        log(0,33,10,'z',11); bumper(14,48,{axis:'x',range:8,speed:1.1}); log(28,31,10,'z',12,2); bumper(46,12);
+        log(0,33,15,'z',11); bumper(14,48,{axis:'x',range:8,speed:1.1}); log(28,31,15,'z',12,2); bumper(46,12);
         break;
       case 'neon-factory': {
         c.path = [[0,6],[0,44],[32,44],[32,9]].map(point);
         // 벨트 사이 경계는 맞닿게 하고, 코너·깃발 받침에는 힘을 주지 않습니다.
         const belts = [
-          [0,17.5,12,7,'z',7], [0,26,12,10,'x',-7], [0,34.5,12,7,'z',-7],
-          [11,44,10,12,'x',7,true], [21,44,10,12,'x',-7,true],
-          [32,33.5,12,9,'z',-7,true], [32,25.5,12,7,'x',7], [32,18.5,12,7,'z',7,true],
-        ].map(([x,z,w,d,axis,speed,reverses]) => [p(x,z,w,d,0,{type:'conveyor',axis,speed}),reverses]);
+          [[0,17.5,12,7,'z',7], [0,26,12,10,'x',-7], [0,34.5,12,7,'z',-7]],
+          [[11,44,10,12,'x',7], [21,44,10,12,'x',-7]],
+          [[32,33.5,12,9,'z',-7], [32,25.5,12,7,'x',7], [32,18.5,12,7,'z',7]],
+        ].map(straight => straight.map(([x,z,w,d,axis,speed]) => p(x,z,w,d,0,{type:'conveyor',axis,speed})));
         for (const n of c.path) p(n.x,n.z,12,12,n.y);
-        p(-9,28,6,7);
-        const button = p(-9,28,3,3,.04,{type:'button'});
-        for (const [belt,reverses] of belts) if (reverses) belt.reverseBy = button.id;
-        // 자동 주행이 6.27초에 2구간에 닿기 조금 전에 역회전을 시작합니다.
-        c.collapsed[button.id] = 4.5;
+        const buttons = [[0,15,8,2], [8,44,2,8], [32,36.5,8,2]].map(([x,z,w,d]) => p(x,z,w,d,.04,{type:'button'}));
+        for (const [i, straight] of belts.entries()) for (const belt of straight) belt.reverseBy = buttons[i].id;
         p(16,36.5,20,3,0,{color:'#799073'});
         p(24.5,26.5,3,23,0,{color:'#799073'});
         for(const [x,z,phase] of [[0,24,0],[15,44,1],[32,23,2]]) o('crusher',x,z,8,4,2.5,{period:4.5,phase,range:5});
@@ -330,10 +343,10 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
         break;
       case 'choco-swamp':
         route([[0,6],[0,40],[-28,40],[-28,80],[0,80],[0,104]],14);
-        // 소용돌이가 가운데 진흙까지 끌어당겨, 느린 진흙 위에서 멈추면 물로 빠집니다.
-        mud(0,24,9,18); mud(-14,40,12,9); mud(-28,60,9,20); mud(-14,80,12,9); mud(0,92,9,12);
-        vortex(10,24,28,58); vortex(-18,60,28,58); vortex(-10,92,26,56);
-        o('log',0,24,12,1.2,1,{axis:'z',range:8,speed:1.1}); o('log',-14,80,1.2,12,1,{axis:'x',range:6,speed:1.1,phase:1});
+        // 소용돌이 반대편은 진흙으로 덮고, 진흙 안쪽까지 흡입 범위를 겹칩니다.
+        mud(-1.75,24,10.5,18); mud(-14,41.75,12,10.5); mud(-29.75,60,10.5,20); mud(-14,78.25,12,10.5); mud(-1.75,92,10.5,12);
+        vortex(10,24,30,58); vortex(-14,30,30,58); vortex(-18,60,30,58); vortex(-14,90,30,58); vortex(10,92,28,56);
+        o('log',0,24,12,1.2,1,{axis:'z',range:8,speed:1.1}); o('log',-14,80,1.2,7,1,{axis:'x',range:6,speed:1.1,phase:1});
         break;
       case 'tiptoe-bridge': {
         // 진짜 길은 정해져 있고 나머지는 밟는 순간 떨어지는 가짜입니다. 3초 뒤 다시 숨습니다.

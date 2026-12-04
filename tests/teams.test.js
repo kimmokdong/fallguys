@@ -204,7 +204,7 @@ test('탈락팀전 라운드 사이 퇴장도 팀 최고 진출 기록에 남는
   else room.roundPlayers.slice(1).forEach(p=>Object.assign(p.racer,{eliminated:true,eliminatedAt:1}));
   const final=(await host.wait(roomWhere(r=>r.phase==='results'&&r.round===2))).room;
   assert.equal(final.winnerId,champion.id);
-  assert.deepEqual(final.teamStandings.find(t=>t.team===team),{team,alive:0,bestRound:1,winner:false});
+  assert.deepEqual(final.teamStandings.find(t=>t.team===team),{team,alive:0,total:1,bestRound:1,winner:false});
 });
 
 test('탈락팀전에서 통과자가 모두 한 팀이면 개인 1등을 가리지 않고 그 팀 우승으로 끝난다', async t => {

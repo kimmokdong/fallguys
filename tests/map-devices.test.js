@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
-  createCourse, createRacer, stepPlayers, beltReversal, conveyorVelocity, supportAt, jellyBallState, ballInYard,
+  createCourse, createRacer, stepPlayers, beltReversal, conveyorVelocity, supportAt, jellyBallState, ballInYard, platformTiming,
   obstaclePose, turnDoorState, sprinklerShieldFraction, sprinklerReach, DOOR_LOCKOUT,
   crownBridgeState, platformPose, floodLevel, raftState, RAFT_MAX_DEPTH, PHYSICS, logWavePose, logWaveTilt,
 } from '../public/world.js';
@@ -14,12 +14,18 @@ import { driveCourse } from './drive-course.js';
 
 const factory = () => createCourse('neon-factory');
 const buttonOf = course => course.platforms.find(p => p.type === 'button');
-const linkedBelts = course => course.platforms.filter(p => p.reverseBy === buttonOf(course).id);
+const linkedBelts = (course, button = buttonOf(course)) => course.platforms.filter(p => p.reverseBy === button.id);
 const tick = 1 / 90;
+
+function pressButton(course, button = buttonOf(course), time = 4) {
+  const racer = Object.assign(createRacer(), { x: button.x, y: button.y, z: button.z });
+  stepPlayers([racer], [{}], course, time, tick);
+  return time;
+}
 
 function buttonCrowd(course) {
   const { x, y, z } = buttonOf(course);
-  // 좁은 발판에서 밀려나지 않게 접촉 보호를 두고 점프와 발판 점유 판정을 검증합니다.
+  // 다른 주자에게 밀려나는 경우를 빼고 점프와 발판 점유 판정을 검증합니다.
   return Array.from({ length: 30 }, (_, i) => Object.assign(createRacer(i), {
     x: x + (i % 6 - 2.5) * .45, y, z: z + (Math.floor(i / 6) - 2) * .45, ghostTime: 61,
   }));
@@ -28,7 +34,7 @@ function buttonCrowd(course) {
 test('버튼 위의 30명이 60초 동안 점프 입력을 반복해도 작동 간격은 최소 10초다', () => {
   for (const allowLanding of [false, true]) {
     const course = factory(), button = buttonOf(course), players = buttonCrowd(course);
-    const start = course.collapsed[button.id], activations = [start];
+    const start = pressButton(course), activations = [start];
     const inputs = players.map(() => ({ jump: false }));
     for (let frame = 1; frame <= 60 * 90; frame++) {
       // 일부 구간에 입력을 쉬어 예약 점프 없이 착지하는 경우도 검증합니다.
@@ -50,7 +56,7 @@ test('버튼 위의 30명이 60초 동안 점프 입력을 반복해도 작동 �
 
 test('쿨다운이 끝나도 버튼이 한 번도 비지 않았다면 재작동하지 않는다', () => {
   const course = factory(), button = buttonOf(course), players = buttonCrowd(course);
-  const initial = course.collapsed[button.id], inputs = players.map(() => ({}));
+  const initial = pressButton(course), inputs = players.map(() => ({}));
   for (let frame = 1; frame <= 60 * 90; frame++) stepPlayers(players, inputs, course, initial + frame / 90, tick);
   assert.ok(players.every(p => p.grounded && p.supportId === button.id));
   assert.equal(course.collapsed[button.id], initial);
@@ -59,24 +65,40 @@ test('쿨다운이 끝나도 버튼이 한 번도 비지 않았다면 재작동�
   assert.equal(course.collapsed[button.id], initial + 60 + 2 * tick);
 });
 
-test('자동 예고 전에는 버튼이 준비 상태이며 처음 밟은 시각에 바로 작동한다', () => {
+test('숲속 팩토리: 직선마다 길 위에 폭 8 버튼 하나가 있고 가장자리로 피할 수 있다', () => {
+  const course = factory(), buttons = course.platforms.filter(p => p.type === 'button');
+  assert.equal(buttons.length, 3);
+  assert.deepEqual(course.collapsed, {});
+  for (const [i, button] of buttons.entries()) {
+    const [back, front] = course.path.slice(i, i + 2);
+    const side = back.x === front.x ? 'x' : 'z', along = side === 'x' ? 'z' : 'x';
+    assert.equal(button[side], back[side]);
+    assert.ok(button[along] > Math.min(back[along], front[along]) && button[along] < Math.max(back[along], front[along]));
+    assert.equal(side === 'x' ? button.w : button.d, 8);
+    assert.equal(supportAt(course, button.x, button.z, 0).id, button.id);
+    assert.equal(supportAt(course, button.x + (side === 'x' ? 5 : 0), button.z + (side === 'z' ? 5 : 0), 0).type, 'conveyor');
+    assert.ok(linkedBelts(course, button).every(belt => belt[side] === button[side]));
+  }
+  assert.deepEqual(buttons.map(button => linkedBelts(course, button).length), [3, 2, 3]);
+  assert.equal(supportAt(course, -9, 28, 0), null);
+});
+
+test('숲속 팩토리: 처음 밟은 버튼만 그 시각에 작동한다', () => {
   const course = factory(), button = buttonOf(course);
-  const player = Object.assign(createRacer(), { x: button.x, y: button.y, z: button.z });
-  const arrival = 195 * tick, scheduled = course.collapsed[button.id];
+  const arrival = 195 * tick;
   for (const platform of [button, ...linkedBelts(course)]) {
     assert.deepEqual(beltReversal(platform, arrival, course.collapsed), { warning: false, reversed: false, cooldown: 0 });
   }
-  stepPlayers([player], [{}], course, arrival, tick);
+  pressButton(course, button, arrival);
   assert.equal(course.collapsed[button.id], arrival);
   assert.deepEqual(beltReversal(button, arrival, course.collapsed), { warning: true, reversed: false, cooldown: 10 });
-  stepPlayers([player], [{}], course, scheduled, tick);
-  assert.equal(course.collapsed[button.id], arrival);
-  assert.ok(beltReversal(button, scheduled, course.collapsed).reversed);
+  assert.deepEqual(Object.keys(course.collapsed), [button.id]);
+  assert.ok(beltReversal(button, arrival + 2, course.collapsed).reversed);
 });
 
 test('쿨다운 중 올라선 사람이 남아 있으면 만료되거나 다른 사람이 올라와도 재작동하지 않는다', () => {
   const course = factory(), button = buttonOf(course);
-  const start = course.collapsed[button.id], readyAt = start + 10;
+  const start = pressButton(course), readyAt = start + 10;
   const held = Object.assign(createRacer(), { x: button.x - .8, y: button.y, z: button.z });
   const newcomer = Object.assign(createRacer(1), { x: button.x + .8, y: button.y, z: button.z });
   stepPlayers([], [], course, start, tick);
@@ -93,11 +115,11 @@ test('쿨다운 중 올라선 사람이 남아 있으면 만료되거나 다른 
   assert.equal(course.collapsed[button.id], readyAt + 3 * tick);
 });
 
-test('앞쪽 벨트 네 개는 경고 중 원래 방향을 유지하고 역회전 시간에만 뒤집힌다', () => {
-  const course = factory(), button = buttonOf(course), belts = linkedBelts(course);
-  const start = course.collapsed[button.id];
-  assert.deepEqual(belts.map(({ x, z }) => [x, z]), [[11, 44], [21, 44], [32, 33.5], [32, 18.5]]);
-  for (const belt of belts) {
+test('각 직선의 벨트는 경고 중 원래 방향을 유지하고 역회전 시간에만 뒤집힌다', () => {
+  const course = factory(), buttons = course.platforms.filter(p => p.type === 'button');
+  for (const [i, button] of buttons.entries()) pressButton(course, button, 4 + i);
+  for (const belt of course.platforms.filter(p => p.type === 'conveyor')) {
+    const start = course.collapsed[belt.reverseBy];
     const normal = conveyorVelocity(belt);
     const reversed = { x: normal.x ? -normal.x : 0, z: normal.z ? -normal.z : 0 };
     for (const [elapsed, warning, reverse] of [[-.01,false,false], [0,true,false], [1.49,true,false], [1.5,false,true], [5.49,false,true], [5.5,false,false]]) {
@@ -108,7 +130,7 @@ test('앞쪽 벨트 네 개는 경고 중 원래 방향을 유지하고 역회�
       assert.deepEqual(conveyorVelocity(belt, time, course.collapsed), reverse ? reversed : normal);
     }
   }
-  const belt = belts[0];
+  const belt = linkedBelts(course, buttons[1])[0], start = course.collapsed[belt.reverseBy];
   const racer = Object.assign(createRacer(), { x: belt.x, z: belt.z });
   for (let frame = 1; frame <= 18; frame++) stepPlayers([racer], [{}], course, start + 1.5 + frame / 90, tick);
   assert.ok(Math.abs(racer.x - (belt.x - belt.speed * .2)) < .03);
@@ -141,7 +163,8 @@ test('기존 상태 패킷을 왕복해도 서버와 클라이언트의 벨트 �
 });
 
 test('역회전 중에도 2·3구간 벨트에서 맞닿은 옆 통로로 이동할 수 있다', () => {
-  const course = factory(), start = course.collapsed[buttonOf(course).id];
+  const course = factory(), start = 4;
+  for (const button of course.platforms.filter(p => p.type === 'button').slice(1)) pressButton(course, button, start);
   const paths = [
     { from: { x: 11, z: 38.8 }, input: { z: -1 }, to: { x: 16, z: 36.5 } },
     { from: { x: 26.8, z: 33.5 }, input: { x: -1 }, to: { x: 24.5, z: 26.5 } },
@@ -157,24 +180,20 @@ test('역회전 중에도 2·3구간 벨트에서 맞닿은 옆 통로로 이동
   }
 });
 
-test('숲속 팩토리: 선두는 첫 역회전을 만나고, 뒤처진 주자도 버튼을 밟아 역회전 중 벨트를 지나 완주한다', () => {
-  const course = factory(), button = buttonOf(course);
-  const leader = driveCourse(course.id, { keepObstacles: true });
-  assert.ok(leader.finished && leader.firstBeltAt !== null, JSON.stringify(leader));
-  assert.ok(beltReversal(button, leader.firstBeltAt, course.collapsed).reversed);
-  const late = driveCourse(course.id, { keepObstacles: true, pressButton: true });
-  assert.ok(late.finished && late.falls === 0 && late.pressedAt !== null && late.reversedAfterPress, JSON.stringify(late));
+test('숲속 팩토리: 자동 주행도 길 위 버튼을 밟고 역회전을 지나 완주한다', () => {
+  const result = driveCourse('neon-factory', { keepObstacles: true });
+  assert.ok(result.finished && result.falls === 0, JSON.stringify(result));
+  assert.equal(result.buttonsPressed, 3);
+  assert.equal(result.reversedStraights, 3);
 });
 
-test('새 라운드에서는 자동 예고 시각과 버튼 점유 기록이 초기화된다', () => {
-  const course = factory(), button = buttonOf(course), initial = course.collapsed[button.id];
-  const racer = Object.assign(createRacer(), { x: button.x, y: button.y, z: button.z });
-  stepPlayers([], [], course, 16, tick);
-  stepPlayers([racer], [{}], course, 16 + tick, tick);
-  assert.ok(course.collapsed[button.id] > initial);
+test('새 라운드에서는 버튼 작동 시각과 점유 기록이 초기화된다', () => {
+  const course = factory(), button = buttonOf(course);
+  pressButton(course);
+  assert.equal(course.collapsed[button.id], 4);
   const next = factory();
-  assert.equal(next.collapsed[button.id], initial);
-  stepPlayers([racer], [{}], next, tick, tick);
+  assert.equal(next.collapsed[button.id], undefined);
+  pressButton(next, buttonOf(next), tick);
   assert.equal(next.collapsed[button.id], tick);
 });
 
@@ -194,7 +213,8 @@ test('핀볼 파크: 슬라이딩 한 번으로 공을 밀고 같은 입력은 �
     const course = pinball(), player = atBall(course, -2.35);
     stepPlayers([player], [{ x: 1, dive: true }], course, tick, tick);
     const kicked = jellyBallState(course);
-    assert.ok(kicked.vx >= 11 && kicked.vz === 0);
+    assert.equal(kicked.vx, 30);
+    assert.equal(kicked.vz, 0);
     assert.ok(player.diveHits.has(course.ball));
     for (let frame = 2; frame <= 9; frame++) {
       // 같은 슬라이딩이 다시 공에 닿아도 큰 충격은 한 번만 더해집니다.
@@ -203,7 +223,8 @@ test('핀볼 파크: 슬라이딩 한 번으로 공을 밀고 같은 입력은 �
       stepPlayers([player], [{ x: 1, dive: true }], course, frame * tick, tick);
       assert.ok(jellyBallState(course).vx < vx);
     }
-    assert.ok(jellyBallState(course).x > course.ball.home.x + .8);
+    assert.ok(jellyBallState(course).x > course.ball.home.x + 2.5);
+    assert.ok(jellyBallState(course).vx > 28);
     return jellyBallState(course);
   };
   assert.deepEqual(run(), run());
@@ -288,10 +309,10 @@ test('핀볼 파크: 마당 안쪽이라도 쿠션 또는 범퍼에 가까이 �
   }
 });
 
-test('핀볼 파크: 빠른 공은 옆으로 띄우고 거대 젤리의 반지름과 참가자 보호 상태를 반영한다', () => {
+test('핀볼 파크: 빠른 공은 진행 방향으로 높이 날리고 거대 젤리의 반지름과 보호 상태를 반영한다', () => {
   const course = pinball({ vx: 10 }), player = atBall(course, 2.3);
   stepPlayers([player], [{}], course, tick, tick);
-  assert.ok(player.vz >= 6 && player.vx === 0 && player.vy > 0);
+  assert.deepEqual([player.vx, player.vz, player.vy], [14, 0, 8]);
   assert.ok(player.hitCooldown > 0 && player.bumpTime > 0);
   assert.ok(player.x - jellyBallState(course).x >= 2.23);
 
@@ -396,19 +417,184 @@ test('핀볼 파크: 공 주변에서 30명이 60초 동안 무작위로 달리�
     assert.ok(Object.values(after).every(Number.isFinite));
     assert.ok(ballInYard(course.ball, after.x, after.z) || after.returnAt >= frame * tick - .01);
     const speed = Math.hypot(after.vx, after.vz);
-    assert.ok(speed <= 16.01);
+    assert.ok(speed <= 32.01);
     peakSpeed = Math.max(speed, peakSpeed);
     for (const p of players) {
       for (const value of Object.values(p)) if (typeof value === 'number') assert.ok(Number.isFinite(value));
     }
   }
-  assert.ok(peakSpeed >= 11);
+  assert.ok(peakSpeed >= 25);
 });
 
 test('핀볼 파크: 기존 동선을 따라 번호 깃발을 모두 통과해 완주한다', () => {
   for (const keepObstacles of [false, true]) {
     const result = driveCourse('pinball-park', { keepObstacles });
     assert.ok(result.finished && result.checkpoint === 2 && result.falls === 0, JSON.stringify(result));
+  }
+});
+
+test('핀볼 파크: 공은 두 깃발을 잇는 길목에서 출발하고 피격 낙하는 마지막 깃발로 복귀한다', () => {
+  const course = pinball({ x:35, z:47, vx:30 });
+  const [first, second] = course.checkpoints;
+  const { home, radius } = course.ball;
+  const lineZ = first.z + (home.x - first.x) * (second.z - first.z) / (second.x - first.x);
+  assert.ok(first.x < home.x && home.x < second.x && Math.abs(home.z - lineZ) < radius);
+  const racer = atBall(course, 2.3, 0, { checkpoint:second.index });
+  for (let i = 1; i <= 180 && !racer.fallCount; i++) stepPlayers([racer], [{}], course, 5 + i * tick, tick);
+  assert.equal(racer.fallCount, 1);
+  assert.equal(racer.checkpoint, second.index);
+  assert.deepEqual([racer.x, racer.y, racer.z], [second.x, second.y + .15, second.z]);
+});
+
+test('초코 진흙탕: 다섯 직선의 위험 구간에서 마른 차선은 모두 소용돌이에 닿는다', () => {
+  const course = createCourse('choco-swamp');
+  const mud = course.platforms.filter(p => p.type === 'mud');
+  const vortices = course.obstacles.filter(o => o.type === 'vortex');
+  assert.equal(mud.length, 5);
+  for (const [i, patch] of mud.entries()) {
+    const [start, end] = course.path.slice(i, i + 2);
+    const alongZ = start.x === end.x, length = alongZ ? patch.d : patch.w;
+    for (let along = -length / 2; along <= length / 2; along += .25) {
+      let dry = 0, soft = 0;
+      for (let across = -7; across <= 7; across += .25) {
+        const x = alongZ ? start.x + across : patch.x + along;
+        const z = alongZ ? patch.z + along : start.z + across;
+        const surface = supportAt(course, x, z, 0);
+        assert.ok(surface);
+        if (surface.type === 'mud') soft++;
+        else {
+          dry++;
+          assert.ok(Math.hypot(x - vortices[i].x, z - vortices[i].z) < vortices[i].w / 2, JSON.stringify({ i, x, z }));
+        }
+      }
+      assert.ok(dry && soft);
+    }
+  }
+  const result = driveCourse(course.id, { keepObstacles:true });
+  assert.ok(result.finished && result.falls === 0, JSON.stringify(result));
+});
+
+test('폭풍 섬: 공전 선풍기는 위치에 맞게 안쪽으로 밀고 같은 자리가 바람에 들었다 빠진다', () => {
+  const course = createCourse('storm-island'), [fan] = course.obstacles;
+  course.obstacles = [fan];
+  const sample = (x, z, time) => {
+    const player = Object.assign(createRacer(), { x, z });
+    stepPlayers([player], [{}], course, time, tick);
+    return player;
+  };
+  for (const time of [3, 6, 9, 12]) {
+    const pose = obstaclePose(fan, time, course), peer = createCourse(course.id, 'survival', 29);
+    assert.deepEqual(pose, obstaclePose(peer.obstacles[0], time, peer));
+    assert.ok(Math.abs(Math.hypot(pose.x, pose.z - 6) - 20) < 1e-9);
+    const { vx, vz } = sample(0, 6, time);
+    assert.ok(Math.hypot(vx, vz) > .5);
+    assert.ok(Math.hypot(vx / Math.hypot(vx, vz) - Math.sin(pose.rotation), vz / Math.hypot(vx, vz) - Math.cos(pose.rotation)) < 1e-9);
+  }
+  assert.equal(sample(5, 6, 6).vz, 0);
+  assert.ok(sample(5, 6, 3).vx < -1);
+});
+
+test('폭풍 섬: 후반에도 숨을 발판이 남고 조작하면 60초를 버틸 수 있다', () => {
+  const course = createCourse('storm-island'), center = course.platforms.find(p => p.x === 0 && p.z === 6);
+  assert.equal(platformTiming(center, 40, course.collapsed).warning, true);
+  assert.equal(platformTiming(center, 42, course.collapsed).active, false);
+  assert.equal(platformTiming(center, 44, course.collapsed).active, true);
+  assert.equal(course.platforms.filter(p => platformTiming(p, 52, course.collapsed).active).length, 6);
+  const rider = createRacer(0, 1);
+  for (let i = 1; i <= 60 * 90; i++) {
+    stepPlayers([rider], [{ x:1.25 * (-4.8 - rider.x) - .25 * rider.vx, z:1.25 * (10.8 - rider.z) - .25 * rider.vz }], course, i * tick, tick);
+  }
+  assert.ok(rider.grounded && !rider.eliminated);
+  for (const [x, z] of [[0, 6], [-4.8, 10.8], [4.8, 1.2]]) {
+    const idle = Object.assign(createRacer(), { x, z });
+    for (let i = 1; i <= 60 * 90 && !idle.eliminated; i++) stepPlayers([idle], [{}], course, i * tick, tick);
+    assert.ok(idle.eliminated, JSON.stringify({ x, z }));
+  }
+});
+
+test('소용돌이 만: 6초에 선착장을 예고하고 8초에 잠기며 모든 출발 칸에서 건널 수 있다', () => {
+  const course = createCourse('whirlpool-bay'), dock = course.platforms.filter(p => p.z < 12);
+  assert.equal(dock.length, 9);
+  for (const tile of dock) {
+    assert.equal(platformTiming(tile, 5.99).warning, false);
+    assert.equal(platformTiming(tile, 6).warning, true);
+    assert.equal(platformTiming(tile, 8).active, false);
+  }
+  for (let slot = 0; slot < 30; slot++) {
+    const rider = createRacer(slot), targetX = rider.x < 0 ? -5 : 5;
+    let reached = false;
+    for (let i = 1; i <= 8 * 90; i++) {
+      stepPlayers([rider], [{ x:.5 * (targetX - rider.x) - .16 * rider.vx, z:.45 * (15 - rider.z) - .15 * rider.vz }], course, i * tick, tick);
+      reached ||= rider.grounded && rider.z > 13 && !dock.some(p => p.id === rider.supportId);
+    }
+    assert.ok(reached && !rider.eliminated, String(slot));
+  }
+});
+
+test('물결 징검마당과 신호등 광장: 발판 이음새에서도 잠길 때 이동해야 한다', () => {
+  for (const [id, x, z] of [['tide-tiles', 7.2, 13.2], ['signal-square', 9.6, 15.6]]) {
+    const course = createCourse(id);
+    for (const offset of [-.1, 0, .1]) {
+      const racer = Object.assign(createRacer(), { x:x + offset, z:z + offset });
+      const tile = supportAt(course, racer.x, racer.z, 0);
+      assert.ok(tile);
+      for (let i = 1; i <= 60 * 90 && !racer.eliminated; i++) {
+        const time = i * tick;
+        assert.equal(supportAt(course, racer.x, racer.z, time)?.id,
+          platformTiming(tile, time, course.collapsed, course.seed).active ? tile.id : undefined);
+        stepPlayers([racer], [{}], course, time, tick);
+      }
+      assert.ok(racer.eliminated, JSON.stringify({ id, offset }));
+    }
+  }
+});
+
+test('빙글빙글 시티 생존: 정중앙에 정지해도 범퍼가 지나가 밀어낸다', () => {
+  const course = createCourse('spin-city', 'survival');
+  const bumper = course.obstacles.find(o => o.type === 'bumper');
+  assert.ok(bumper);
+  course.obstacles = [bumper];
+  const racer = Object.assign(createRacer(), { x:0, z:6, y:course.platforms[0].y });
+  for (let i = 1; i <= 6 * 90 && racer.hitCooldown === 0; i++) stepPlayers([racer], [{}], course, i * tick, tick);
+  assert.ok(racer.hitCooldown > 0 && Math.hypot(racer.vx, racer.vz) > 10);
+  assert.equal(createCourse('spin-city').obstacles.some(o => o.type === 'bumper'), false);
+  const full = createCourse('spin-city', 'survival');
+  const idle = Object.assign(createRacer(), { x:0, z:6, y:full.platforms[0].y });
+  for (let i = 1; i <= 60 * 90 && !idle.eliminated; i++) stepPlayers([idle], [{}], full, i * tick, tick);
+  assert.ok(idle.eliminated);
+});
+
+test('아이스 익스프레스: 두 통나무는 빙판 양끝까지 닿고 장애물을 켜도 완주할 수 있다', () => {
+  const course = createCourse('ice-express');
+  const logs = course.obstacles.filter(o => o.type === 'log');
+  assert.equal(logs.length, 2);
+  for (const log of logs) {
+    for (const offset of [-7.45, 7.45]) {
+      const racer = Object.assign(createRacer(), { x:log.x + offset, z:log.z });
+      assert.equal(supportAt(course, racer.x, racer.z, 0).type, 'ice');
+      const time = (2 * Math.PI - log.phase) / log.speed;
+      stepPlayers([racer], [{}], course, time, tick);
+      assert.ok(racer.hitCooldown > 0, JSON.stringify({ log, offset }));
+    }
+  }
+  const result = driveCourse(course.id, { keepObstacles:true });
+  assert.ok(result.finished && result.falls === 0, JSON.stringify(result));
+});
+
+test('용암 피라미드: 모든 뗏목에 범퍼를 피할 자리가 남지만 같은 자리에 계속 설 수는 없다', () => {
+  const course = createCourse('lava-rise');
+  for (const raft of course.rafts) {
+    const bumpers = course.obstacles.filter(o => o.raftId === raft.id);
+    assert.equal(bumpers.length, 2);
+    const points = [-.95, 0, .95].flatMap(x => [-.95, 0, .95].map(z => ({ x:raft.x + x * raft.w / 2, z:raft.z + z * raft.d / 2 })));
+    const covered = new Set();
+    for (let time = 32.4; time < 32.4 + 2 * Math.PI / .7; time += .05) {
+      const poses = bumpers.map(o => ({ ...obstaclePose(o, time, course), radius:o.w / 2 + PHYSICS.bodyRadius }));
+      const hit = points.filter(p => poses.some(o => Math.hypot(p.x-o.x, p.z-o.z) < o.radius));
+      assert.ok(hit.length < points.length);
+      hit.forEach(p => covered.add(p));
+    }
+    assert.equal(covered.size, points.length);
   }
 });
 

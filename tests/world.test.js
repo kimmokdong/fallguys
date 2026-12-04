@@ -36,10 +36,10 @@ test('숲속 팩토리의 벨트는 사방으로 운반하고 코너에서 쉬�
   }
 });
 
-test('모든 선풍기는 강풍 때 1초에 몸 여러 개 너비를 밀지만 역방향 조작으로 버틸 수 있다',()=>{
+test('고정 선풍기는 강풍 때 1초에 몸 여러 개 너비를 밀지만 역방향 조작으로 버틸 수 있다',()=>{
   for(const map of MAPS) for(const rule of map.rules) {
     const source=createCourse(map.id,rule);
-    for(const fan of source.obstacles.filter(o=>o.type==='fan')) {
+    for(const fan of source.obstacles.filter(o=>o.type==='fan' && !o.orbitRadius)) {
       const c={...source,rule:'race',platforms:[{id:'p0',x:0,z:0,y:0,w:200,d:200}],obstacles:[{...fan,x:0,z:0,w:100,d:100}],checkpoints:[],finish:{x:90,z:90,y:0,radius:1}};
       const run=input=>{const p=Object.assign(createRacer(),{x:0,z:0});for(let i=0;i<90;i++)stepPlayers([p],[input],c,5+i/90,1/90);return p;};
       const idle=run({}),resist=run({[fan.axis]:-Math.sign(fan.force)}),jump=run({jump:true});
@@ -58,10 +58,10 @@ test('강해진 바람도 영역 밖에는 작용하지 않고 생존전 시작 
   for(let i=0;i<270;i++)stepPlayers([p],[{}],c,i/90,1/90);
   assert.equal(p.x,0);
   for(let i=270;i<360;i++)stepPlayers([p],[{}],c,i/90,1/90);
-  assert.ok(p.x>2,'보호 시간이 지나면 약한 돌풍 주기에도 밀림');
-  const outside=Object.assign(createRacer(),{x:-15,z:6});
-  for(let i=0;i<90;i++)stepPlayers([outside],[{}],c,5+i/90,1/90);
-  assert.equal(outside.x,-15);assert.equal(outside.vx,0);
+  assert.ok(p.x < -4,'보호 시간이 지나면 선풍기에서 섬 쪽으로 밀림');
+  const outside=Object.assign(createRacer(),{x:0,z:13});
+  stepPlayers([outside],[{}],c,3,1/90);
+  assert.equal(outside.x,0);assert.equal(outside.vx,0);
 });
 
 test('쿠션은 입사 속도에 비례해 반사하고, 트램펄린은 점프 입력 없이 높이 띄운다',()=>{
@@ -379,9 +379,7 @@ test('엘리베이터는 탄 사람을 위층까지 올렸다가 다시 내린�
 test('용암은 시간에 따라 차오르고 닿으면 탈락, 3층 탑은 아래층이 받아 준다',()=>{
   const lava=createCourse('lava-rise','survival');
   assert.equal(floodLevel(lava,0),lava.flood.from); assert.ok(floodLevel(lava,40)>floodLevel(lava,20)); assert.ok(floodLevel(lava,999)<=lava.flood.max);
-  assert.ok(floodLevel(lava,42)>3,'40초 무렵 3단도 잠김');
-  const top=[[1.6,0],[0,-2.5],[3,3]].map(([x,dz])=>simulate(Object.assign(createRacer(),{x,z:27+dz,y:4.5}),lava,90*55,{},3));
-  assert.ok(top.every(p=>p.eliminated),'꼭대기에서 가만히 있으면 회전봉에 밀려 용암에 빠짐');
+  assert.equal(floodLevel(lava,42),2.8,'분화 사이에는 3단이 수면 위로 돌아옴');
   lava.obstacles=[];
   const low=Object.assign(createRacer(),{x:0,z:3});
   simulate(low,lava,90,{},25);

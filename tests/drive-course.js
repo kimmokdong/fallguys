@@ -1,15 +1,14 @@
-import { createCourse,createRacer,stepPlayers,platformPose,platformActive,supportAt,conveyorVelocity,beltReversal,BELT_COOLDOWN,turnDoorState,DOOR_LOCKOUT,crownBridgeState } from '../public/world.js';
+import { createCourse,createRacer,stepPlayers,platformPose,platformActive,supportAt,conveyorVelocity,beltReversal,turnDoorState,DOOR_LOCKOUT,crownBridgeState } from '../public/world.js';
 
-export function driveCourse(id, { keepFans = false, keepObstacles = false, pressButton = false, doorRoute = 'left', crownRoute = 'stairs', startAt = 0, fromLastFlag = false } = {}) {
+export function driveCourse(id, { keepFans = false, keepObstacles = false, doorRoute = 'left', crownRoute = 'stairs', startAt = 0, fromLastFlag = false } = {}) {
   const c=createCourse(id);
   if (!keepObstacles) c.obstacles=keepFans?c.obstacles.filter(o=>o.type==='fan'):[];
   const p=Object.assign(createRacer(0,30,c.spawnY||0),{x:0,z:6});
   let points=c.waypoints||c.path.slice(1);
   const door = c.door, switchPad = door && c.platforms.find(pad => pad.id === door.switchIds[0]);
-  const button=c.platforms.find(t=>t.type==='button');
-  const initialPress=c.collapsed[button?.id];
-  // 뒤처진 주자가 첫 자동 작동의 쿨다운이 끝날 무렵 버튼으로 향합니다.
-  let start=pressButton?initialPress+BELT_COOLDOWN:startAt;
+  const buttons=c.platforms.filter(t=>t.type==='button');
+  const reversedBelts=new Set();
+  let start=startAt;
   const takeBridge = c.crownBridge && crownRoute === 'bridge';
   if (takeBridge) points = c.bridgeWaypoints;
   if (fromLastFlag) {
@@ -17,7 +16,6 @@ export function driveCourse(id, { keepFans = false, keepObstacles = false, press
     Object.assign(p, {x:flag.x, y:flag.y, z:flag.z, checkpoint:flag.index});
     points = points.slice(c.checkpoints.length);
   }
-  if (pressButton) points.unshift({x:0,z:27},button);
   if (door && doorRoute !== 'left') {
     const [split,,,join,finish] = c.waypoints;
     points = [split, join, finish];
@@ -30,13 +28,13 @@ export function driveCourse(id, { keepFans = false, keepObstacles = false, press
       else points.splice(1,0,{x:0,z:38.5},{x:-18,z:38.5},{x:-18,z:51});
     }
   }
-  let goal=0,frame=0,firstBeltAt=null,pressedAt=null,reversedAfterPress=false;
+  let goal=0,frame=0,pressedAt=null;
   let branchAt=null,waitFrames=0,rodeBridge=false,committed=false;
   const floor=(x,z,time)=>c.platforms.some(t=>{const q=platformPose(t,time),dx=x-q.x,dz=z-q.z,cos=Math.cos(q.rotation||0),sin=Math.sin(q.rotation||0);return Math.abs(dx*cos-dz*sin)<q.w/2 && Math.abs(dx*sin+dz*cos)<q.d/2 && Math.abs(q.y-p.y)<3 && platformActive(q,time,c.collapsed)});
   for(;frame<18000&&!p.finished;frame++) {
     const target=points[goal]; const dx=target.x-p.x,dz=target.z-p.z,d=Math.hypot(dx,dz),nx=dx/(d||1),nz=dz/(d||1),time=start+frame/90;
     const onTarget=d<(id==='neon-factory'?3.2:.9) && Math.abs(p.y-(target.y||0))<.7;
-    const reached=target===button?pressedAt!==null:target===switchPad?
+    const reached=target===switchPad?
       onTarget && pressedAt!==null && turnDoorState(door,time,c.collapsed).rotation===Math.PI/2:onTarget;
     if(reached && goal<points.length-1) {goal++;continue;}
     let x=nx,z=nz,jump=false;
@@ -66,15 +64,9 @@ export function driveCourse(id, { keepFans = false, keepObstacles = false, press
       }
     }
     if (doorRoute === 'switch' && c.collapsed[door.pivotId] === 2) pressedAt = c.collapsed[switchPad.id];
-    if (button) {
-      if (c.collapsed[button.id]!==initialPress) pressedAt=c.collapsed[button.id];
-      const landed=p.grounded && c.platforms.find(t=>t.id===p.supportId);
-      if (landed?.reverseBy) {
-        firstBeltAt ??= time;
-        if (pressedAt!==null && beltReversal(landed,time,c.collapsed).reversed) reversedAfterPress=true;
-      }
-    }
+    if (surface?.reverseBy && beltReversal(surface,time,c.collapsed).reversed) reversedBelts.add(surface.reverseBy);
   }
   const crown = c.crownBridge ? { finalLeg: p.finished ? p.finishTime - branchAt : null, wait:waitFrames/90, rodeBridge, jumps:p.jumpCount } : {};
-  return {id,finished:p.finished,time:(frame/90).toFixed(1),falls:p.fallCount,goal,checkpoint:p.checkpoint,position:[p.x,p.y,p.z].map(n=>n.toFixed(1)),firstBeltAt,pressedAt,reversedAfterPress,...crown};
+  const factory = buttons.length ? { buttonsPressed: buttons.filter(b=>c.collapsed[b.id]!==undefined).length, reversedStraights: reversedBelts.size } : {};
+  return {id,finished:p.finished,time:(frame/90).toFixed(1),falls:p.fallCount,goal,checkpoint:p.checkpoint,position:[p.x,p.y,p.z].map(n=>n.toFixed(1)),pressedAt,...factory,...crown};
 }

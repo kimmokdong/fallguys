@@ -62,8 +62,9 @@ export function eliminationTeamStandings(players, history, winnerId, round) {
   const alive = new Set(players.filter(p => !p.eliminated && !p.withdrawn).map(p => p.id));
   for (const p of members.values()) {
     if (!Number.isInteger(p.team) || p.team < 0) continue;
-    const team = teams.get(p.team) || { team: p.team, alive: 0, bestRound: 0, winner: false };
+    const team = teams.get(p.team) || { team: p.team, alive: 0, total: 0, bestRound: 0, winner: false };
     team.alive += Number(alive.has(p.id));
+    team.total++;
     team.bestRound = Math.max(team.bestRound, p.eliminationRound ?? round);
     team.winner ||= p.id === winnerId || p.status === 'winner';
     teams.set(p.team, team);

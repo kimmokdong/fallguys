@@ -51,20 +51,20 @@ export function platformTiming(platform, timeSeconds, collapsed = {}, seed = 0) 
     return { active: remaining > 0, remaining, warning: remaining > 0 && remaining <= (platform.warningDuration ?? 2) };
   }
   if (platform.type !== 'disappear') return STABLE;
-  const period = platform.period, warmup = platform.warmup || 0;
+  const period = platform.period, warmup = platform.warmup || 0, warningDuration = platform.warningDuration ?? 1;
   const cycle = time => {
     const phase = ((time + (platform.phase || 0)) % period + period) % period;
     const active = phase < period * 0.7;
     return { active, remaining: (active ? period * 0.7 : period) - phase };
   };
-  // 준비 시간이 끝나는 순간 잠길 발판도 마지막 1초 동안 미리 경고합니다.
+  // 준비 시간이 끝나는 순간 잠길 발판도 미리 경고합니다.
   if (timeSeconds < warmup) {
     const until = warmup - timeSeconds, next = cycle(warmup);
     const remaining = next.active ? until + next.remaining : until;
-    return { active: true, remaining, warning: remaining <= 1 };
+    return { active: true, remaining, warning: remaining <= warningDuration };
   }
   const { active, remaining } = cycle(timeSeconds);
-  return { active, remaining, warning: active && remaining <= 1 };
+  return { active, remaining, warning: active && remaining <= warningDuration };
 }
 
 export function platformActive(platform, timeSeconds, collapsed, seed = 0) {
@@ -254,6 +254,11 @@ export function obstaclePose(obstacle, timeSeconds, course) {
   if (obstacle.float && course) y = floatHeight(obstacle, timeSeconds, course, course.collapsed?.[obstacle.raftId] ?? 0);
   let rotation = obstacle.rotation || 0;
   const angle = timeSeconds * (obstacle.speed || 0) + (obstacle.phase || 0);
+  if (obstacle.orbitRadius) {
+    x += Math.sin(angle) * obstacle.orbitRadius;
+    z += Math.cos(angle) * obstacle.orbitRadius;
+    rotation = angle + Math.PI;
+  }
   if (obstacle.type === 'spinner') rotation = angle;
   if (obstacle.type === 'sprinkler') rotation = Math.fround(timeSeconds) * obstacle.speed + obstacle.phase;
   if (obstacle.type === 'turn-door') return { x, y, z, active: true, ...turnDoorState(obstacle, timeSeconds, course?.collapsed) };
@@ -282,7 +287,9 @@ export function obstaclePose(obstacle, timeSeconds, course) {
     warning = phase >= obstacle.period - 1;
     y += phase < 1 ? 0 : phase < 1.6 ? (phase - 1) / .6 * obstacle.range : obstacle.range;
   }
-  return { x, y, z, rotation, active: true, warning, extension };
+  const platform = obstacle.platformId && course && platformById(course, obstacle.platformId);
+  const active = !platform || platformActive(platform, timeSeconds, course.collapsed, course.seed);
+  return { x, y, z, rotation, active, warning, extension };
 }
 
 // 한 줄은 6칸입니다. 인원이 모자란 줄은 가운데에 모아 세워 좌우 치우침을 없앱니다.
@@ -297,7 +304,8 @@ export function createRacer(index = 0, total = 30, spawnY = 0) {
 
 export function supportAt(course, x, z, timeSeconds, ceiling = Infinity) {
   const margin = PHYSICS.supportMargin;
-  let best = null, bestY = -Infinity;
+  const fixedTileSeams = course.id === 'tide-tiles' || course.id === 'signal-square';
+  let best = null, bestY = -Infinity, nearest = Infinity;
   for (const platform of course.platforms) {
     const p = platformPose(platform, timeSeconds, course.collapsed, course), rotation = p.rotation || 0;
     const cos = rotation ? Math.cos(rotation) : 1, sin = rotation ? Math.sin(rotation) : 0;
@@ -307,9 +315,18 @@ export function supportAt(course, x, z, timeSeconds, ceiling = Infinity) {
       : p.type === 'rotating' ? Math.hypot(lx / (p.w / 2 + margin), lz / (p.d / 2 + margin)) < 1 : Math.abs(lx) < p.w / 2 + margin && Math.abs(lz) < p.d / 2 + margin;
     if (!inside) continue;
     const y = p.y + (p.rise ? clamp((p.type==='seesaw'?lx:lz) / p.run, -.5, .5) * p.rise : 0);
+    if (y > ceiling) continue;
+    if (fixedTileSeams) {
+      // 이음새에서 양옆 발판이 번갈아 받쳐 주지 않도록 침수 여부와 관계없이 한 칸을 고릅니다.
+      const distance = dx * dx + dz * dz;
+      if (distance >= nearest) continue;
+      nearest = distance; best = p; bestY = y;
+      continue;
+    }
     // 같은 높이면 나중에 만든 발판(깃발 받침 등)을 우선합니다.
-    if (y <= ceiling && (!best || y >= bestY) && platformActive(p, timeSeconds, course.collapsed, course.seed)) { best = p; bestY = y; }
+    if (y >= bestY && platformActive(p, timeSeconds, course.collapsed, course.seed)) { best = p; bestY = y; }
   }
+  if (fixedTileSeams && best && !platformActive(best, timeSeconds, course.collapsed, course.seed)) return null;
   return best && { ...best, y: bestY };
 }
 
@@ -429,8 +446,16 @@ export function stepPlayer(player, input = {}, course, timeSeconds, delta, settl
       continue;
     }
     if (obstacle.type !== 'fan') continue;
-    if (Math.abs(player.x - obstacle.x) < obstacle.w / 2 && Math.abs(player.z - obstacle.z) < obstacle.d / 2 && player.y < obstacle.h) {
-      const force = obstacle.force * (0.7 + 0.3 * Math.sin(timeSeconds * obstacle.speed + obstacle.phase));
+    if (player.y >= obstacle.h) continue;
+    const force = obstacle.force * (0.7 + 0.3 * Math.sin(timeSeconds * obstacle.speed + obstacle.phase));
+    if (obstacle.orbitRadius) {
+      const pose = obstaclePose(obstacle, timeSeconds), dx = player.x - pose.x, dz = player.z - pose.z;
+      const sin = Math.sin(pose.rotation), cos = Math.cos(pose.rotation);
+      const side = dx * cos - dz * sin, forward = dx * sin + dz * cos;
+      if (Math.abs(side) < obstacle.w / 2 && forward > 0 && forward < obstacle.d) {
+        player.vx += sin * force * dt; player.vz += cos * force * dt;
+      }
+    } else if (Math.abs(player.x - obstacle.x) < obstacle.w / 2 && Math.abs(player.z - obstacle.z) < obstacle.d / 2) {
       if (obstacle.axis === 'x') player.vx += force * dt;
       else player.vz += force * dt;
     }
@@ -496,7 +521,7 @@ function resolveCourseContacts(player, course, timeSeconds, hazards = true) {
   for (const obstacle of course.obstacles) {
     if (obstacle.type === 'fan' || obstacle.type === 'vortex' || obstacle.type === 'sprinkler') continue;
     const pose = obstaclePose(obstacle, timeSeconds, course);
-    if (player.y >= pose.y + obstacle.h || player.y + P.bodyHeight <= pose.y) continue;
+    if (!pose.active || player.y >= pose.y + obstacle.h || player.y + P.bodyHeight <= pose.y) continue;
     if (obstacle.type === 'turn-door') {
       const cos = Math.cos(pose.rotation), sin = Math.sin(pose.rotation);
       const arm = (player.x - pose.x) * cos - (player.z - pose.z) * sin;
@@ -594,9 +619,9 @@ function settlePlayer(player, course, timeSeconds) {
   }
 }
 
-const BALL_DRAG = 1.25, BALL_MAX_SPEED = 16, BALL_STOP_SPEED = .08;
-const BALL_REBOUND = .9, BALL_MIN_REBOUND = 6, BALL_DIVE_IMPULSE = 12, BALL_RUN_FORCE = 2.4;
-const BALL_HIT_SPEED = 5, BALL_SIDE_IMPULSE = 7;
+const BALL_DRAG = 1.25, BALL_FAST_DRAG = .6, BALL_MAX_SPEED = 32, BALL_STOP_SPEED = .08;
+const BALL_REBOUND = .9, BALL_MIN_REBOUND = 6, BALL_DIVE_IMPULSE = 30, BALL_RUN_FORCE = 2.4;
+const BALL_HIT_SPEED = 5, BALL_HIT_IMPULSE = 14, BALL_HIT_LIFT = 8;
 const BALL_FALL_DELAY = 1.5, BALL_STUCK_TIME = 12, BALL_STUCK_DISTANCE = 2, BALL_STUCK_WARNING = 1;
 const BALL_EDGE_GAP = 3, BALL_OBSTACLE_GAP = 1;
 const ballStateEntries = Object.entries(BALL_STATE_KEYS);
@@ -646,7 +671,7 @@ function stepJellyBall(players, course, time, dt, P) {
       ...home, vx: 0, vz: 0, returnAt: -1, anchorX: home.x, anchorZ: home.z, stillSince: time,
     });
   } else {
-    const drag = Math.exp(-BALL_DRAG * dt);
+    const drag = Math.exp(-(Math.hypot(ball.vx, ball.vz) >= BALL_HIT_SPEED ? BALL_FAST_DRAG : BALL_DRAG) * dt);
     ball.vx *= drag; ball.vz *= drag;
     ball.x += ball.vx * dt; ball.z += ball.vz * dt;
     if (ballInYard(device, ball.x, ball.z)) {
@@ -690,10 +715,9 @@ function stepJellyBall(players, course, time, dt, P) {
         // 정수로 합산해 같은 접촉들의 배열 순서가 달라도 결과가 정확히 같습니다.
         impulseX += Math.round(pushX * 1e6); impulseZ += Math.round(pushZ * 1e6);
         if (incomingSpeed >= BALL_HIT_SPEED && closing >= BALL_HIT_SPEED && ballOutward > 0 && player.hitCooldown <= 0) {
-          const sideX = -ball.vz / incomingSpeed, sideZ = ball.vx / incomingSpeed;
-          const side = Math.sign(sideX * nx + sideZ * nz) || 1;
-          player.vx += side * sideX * BALL_SIDE_IMPULSE; player.vz += side * sideZ * BALL_SIDE_IMPULSE;
-          player.vy = Math.max(player.vy, 3); player.grounded = false; player.coyoteTime = 0;
+          player.vx += ball.vx / incomingSpeed * BALL_HIT_IMPULSE; player.vz += ball.vz / incomingSpeed * BALL_HIT_IMPULSE;
+          player.vy = Math.max(player.vy, BALL_HIT_LIFT); player.grounded = false; player.coyoteTime = 0;
+          player.springControl = P.springControl;
           player.hitCooldown = .35; player.bumpTime = .3;
         }
       }

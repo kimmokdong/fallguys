@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { MAPS, PHYSICS, createCourse, createRacer, stepPlayers, platformPose, platformActive, supportAt, conveyorVelocity } from '../public/world.js';
 import { MUTATORS, MUTATOR_EXCLUDED, mutatorPhysics, mutatorScale, allowedMutators, pickMutator, rouletteFrame } from '../public/mutators.js';
+import { GameScene } from '../public/scene.js';
 import { setup, client, roomWhere, ofType } from './helpers.js';
 
 const flat = (mutator, rule = 'race') => {
@@ -17,6 +18,20 @@ const run = (course, players, input, seconds, from = 0) => {
 function drive(id, mutator, keepObstacles = false) {
   const c = createCourse(id); if (!keepObstacles) c.obstacles = [];
   const P = mutatorPhysics(mutator) || PHYSICS; if (mutator) c.physics = P;
+  if (id === 'snow-jumps') {
+    // 내리막 자체의 가속을 쓰고 점프 직전에는 다음 발판 쪽으로 좌우 조향만 합니다.
+    const p = createRacer(0, 1, c.spawnY), islands = c.platforms.filter(pad => pad.type === 'ice' && !pad.rise);
+    let jumpedFrom = null;
+    for (let frame = 0; frame < 5400 && !p.finished && !p.fallCount; frame++) {
+      const time = frame / 90, floor = supportAt(c, p.x, p.z, time, p.y + .1);
+      const index = islands.findIndex(pad => pad.id === floor?.id), target = islands[Math.min(index + 1, islands.length - 1)];
+      const x = Math.max(-1, Math.min(1, (target.x - p.x) * .1));
+      const jump = p.grounded && index >= 0 && index < islands.length - 1 && p.z >= floor.z + floor.d / 2 - 1.6 && jumpedFrom !== floor.id;
+      if (jump) jumpedFrom = floor.id;
+      stepPlayers([p], [{ x, jump }], c, time, 1 / 90);
+    }
+    return { id, mutator, finished: p.finished, time: p.finishTime, falls: p.fallCount, jumps: p.jumpCount };
+  }
   const p = Object.assign(createRacer(0, 30, c.spawnY || 0), { x: 0, z: 6 });
   const points = c.waypoints || c.path.slice(1);
   const air = 2 * P.jumpSpeed / P.gravity, reach = P.runSpeed * air;
@@ -57,14 +72,15 @@ test('돌발 규칙: 평소 물리 값은 그대로이고 규칙마다 정해진
   assert.equal(PHYSICS.gravity, 25); assert.equal(PHYSICS.iceEverywhere, false); assert.equal(PHYSICS.diveKnockback, 16);
 });
 
+const jump = mutator => {
+  const course = flat(mutator), p = Object.assign(createRacer(0, 1), { x: 0, z: 6 });
+  let top = 0, air = 0;
+  stepPlayers([p], [{ jump: true }], course, 1 / 90, 1 / 90);
+  for (let frame = 2; frame < 400 && !p.grounded; frame++) { stepPlayers([p], [{}], course, frame / 90, 1 / 90); top = Math.max(top, p.y); air = frame / 90; }
+  return { top, air };
+};
+
 test('저중력은 더 높이 오래 뜨고, 터보는 더 빠르게 달린다', () => {
-  const jump = mutator => {
-    const course = flat(mutator), p = Object.assign(createRacer(0, 1), { x: 0, z: 6 });
-    let top = 0, air = 0;
-    stepPlayers([p], [{ jump: true }], course, 1 / 90, 1 / 90);
-    for (let frame = 2; frame < 400 && !p.grounded; frame++) { stepPlayers([p], [{}], course, frame / 90, 1 / 90); top = Math.max(top, p.y); air = frame / 90; }
-    return { top, air };
-  };
   const normal = jump(null), low = jump('lowgrav');
   assert.ok(Math.abs(normal.air - 2 * PHYSICS.jumpSpeed / 25) < .05, JSON.stringify(normal));
   assert.ok(low.top > normal.top * 1.5 && low.air > normal.air * 1.5, JSON.stringify({ normal, low }));
@@ -97,57 +113,117 @@ test('거대 젤리는 더 멀리서 서로 밀어내고 슬라이딩 충격도 
   };
   assert.ok(Math.abs(gap(null) - 1.6) < .01, '평소에는 1.6 떨어지면 닿지 않는다');
   assert.ok(Math.abs(gap('giant') - mutatorPhysics('giant').bodySpacing) < .02);
-  const knock = mutator => {
-    const course = flat(mutator), spacing = (mutatorPhysics(mutator) || PHYSICS).bodySpacing;
-    const a = Object.assign(createRacer(0, 2), { x: 0, z: 6 }), b = Object.assign(createRacer(1, 2), { x: 0, z: 6 + spacing + .3 });
-    stepPlayers([a, b], [{ z: 1, dive: true }, {}], course, 1 / 90, 1 / 90);
-    let best = 0;
-    for (let frame = 2; frame < 40; frame++) { stepPlayers([a, b], [{ z: 1, dive: true }, {}], course, frame / 90, 1 / 90); best = Math.max(best, b.vz); }
-    return best;
-  };
-  assert.ok(knock('giant') > knock(null) + 2);
+  assert.ok(diveHit('giant').knockback > diveHit(null).knockback + 2);
 });
 
-test('돌발 규칙 추첨: 제외 조합과 직전 규칙을 피하고, 걸 수 없는 맵은 평소 규칙이다', () => {
+const diveHit = mutator => {
+  const course = flat(mutator), spacing = (course.physics || PHYSICS).bodySpacing;
+  const a = Object.assign(createRacer(0, 2), { x: 0, z: 6 }), b = Object.assign(createRacer(1, 2), { x: 0, z: 6 + spacing + .3 });
+  stepPlayers([a, b], [{ z: 1, dive: true }, {}], course, 1 / 90, 1 / 90);
+  const speed = Math.hypot(a.vx, a.vz), cooldown = a.diveCooldown;
+  let best = b.vz;
+  for (let frame = 2; frame < 40; frame++) { stepPlayers([a, b], [{ z: 1, dive: true }, {}], course, frame / 90, 1 / 90); best = Math.max(best, b.vz); }
+  return { knockback: best, speed, cooldown };
+};
+
+const runIntoFriend = mutator => {
+  const course = flat(mutator), a = Object.assign(createRacer(0, 2), { x: 0, z: 6, vz: 10 });
+  const b = Object.assign(createRacer(1, 2), { x: 0, z: 6 + (course.physics || PHYSICS).bodySpacing });
+  stepPlayers([a, b], [{ z: 1 }, {}], course, 1 / 90, 1 / 90);
+  return { attacker: a.vz, target: b.vz };
+};
+
+test('꼬마 젤리는 작아지고 친구와 부딪히면 더 멀리 밀린다', () => {
+  const mini = mutatorPhysics('mini'), scale = mutatorScale('mini');
+  assert.equal(scale, .7);
+  assert.equal(mini.bodyRadius, PHYSICS.bodyRadius * scale);
+  assert.equal(mini.bodySpacing, PHYSICS.bodySpacing * scale);
+  assert.ok(runIntoFriend('mini').target > runIntoFriend(null).target);
+  assert.ok(diveHit('mini').knockback > diveHit(null).knockback);
+});
+
+test('슬라이딩 대장은 더 빠르게 출발하고 충격은 약 두 배, 재사용 시간은 절반이다', () => {
+  const normal = diveHit(null), slider = diveHit('slider');
+  assert.ok(slider.speed > normal.speed);
+  assert.equal(mutatorPhysics('slider').diveKnockback, PHYSICS.diveKnockback * 2);
+  assert.ok(slider.knockback > normal.knockback * 1.8);
+  assert.equal(slider.cooldown, normal.cooldown / 2);
+});
+
+test('스프링 다리는 중력을 유지하고 점프 최고점을 약 1.4배 높인다', () => {
+  const normal = jump(null), spring = jump('spring');
+  assert.equal(mutatorPhysics('spring').gravity, PHYSICS.gravity);
+  assert.ok(Math.abs(spring.top / normal.top - 1.4) < .03);
+  assert.ok(spring.air < jump('lowgrav').air);
+});
+
+test('고무 젤리는 달리다 닿기만 해도 두 사람이 양쪽으로 튕긴다', () => {
+  const rubber = runIntoFriend('rubber');
+  assert.ok(rubber.attacker < 0 && rubber.target > runIntoFriend(null).target * 2);
+  assert.equal(mutatorPhysics('rubber').diveKnockback, PHYSICS.diveKnockback);
+});
+
+test('안개는 기본 물리를 유지하고 다음 판과 대기실에서 원래 시야로 돌아간다', () => {
+  assert.deepEqual(mutatorPhysics('fog'), PHYSICS);
+  const ignore = () => {};
+  const game = Object.assign(Object.create(GameScene.prototype), {
+    scene: {}, graphics: { reset: ignore }, clearContent: ignore, resetFx: ignore,
+    buildCourse: ignore, buildPreview: ignore, setPlayers: ignore, resize: ignore,
+    camera: { updateProjectionMatrix: ignore, position: { set: ignore }, lookAt: ignore },
+    sun: { position: { set: ignore }, target: { position: { set: ignore } } },
+  });
+  game.setMode('race', { mutator: 'fog' });
+  assert.deepEqual([game.scene.fog.near, game.scene.fog.far], [24, 40]);
+  game.setMode('race', { mutator: 'slider' });
+  assert.deepEqual([game.scene.fog.near, game.scene.fog.far], [62, 170]);
+  game.setMode('race', { mutator: 'fog' });
+  game.setMode('preview');
+  assert.equal(game.scene.fog, null);
+});
+
+test('돌발 규칙 추첨: 제외 조합과 직전 규칙을 피하고 아홉 규칙을 뽑을 수 있다', () => {
   const ids = MUTATORS.map(item => item.id), mapIds = MAPS.map(map => map.id);
   for (const [mapId, excluded] of Object.entries(MUTATOR_EXCLUDED)) {
     assert.ok(mapIds.includes(mapId), mapId);
     for (const id of excluded) assert.ok(ids.includes(id), id);
   }
-  assert.deepEqual(allowedMutators('snow-jumps'), []);
-  assert.equal(pickMutator('snow-jumps'), null);
-  for (const map of MAPS.filter(map => map.id !== 'snow-jumps')) assert.ok(allowedMutators(map.id).length >= 3, map.id);
+  assert.deepEqual(allowedMutators('snow-jumps').map(item => item.id), ['mini', 'slider', 'spring', 'rubber', 'fog']);
+  for (const map of MAPS) assert.ok(allowedMutators(map.id).length >= 3, map.id);
   for (let i = 0; i < 200; i++) {
     const random = () => i / 200;
     assert.notEqual(pickMutator('spin-city', null, random), 'ice');
     assert.notEqual(pickMutator('jelly-garden', 'turbo', random), 'turbo');
     assert.ok(ids.includes(pickMutator('jelly-garden', null, random)));
   }
-  assert.equal(pickMutator('jelly-garden', null, () => 1), 'giant', '난수 경계에서도 범위를 벗어나지 않는다');
+  assert.equal(pickMutator('jelly-garden', null, () => 1), ids.at(-1), '난수 경계에서도 범위를 벗어나지 않는다');
   const seen = new Set(Array.from({ length: 200 }, (_, i) => pickMutator('jelly-garden', null, () => i / 200)));
-  assert.equal(seen.size, MUTATORS.length, '네 규칙이 모두 나온다');
+  assert.equal(seen.size, 9, '아홉 규칙이 모두 나온다');
 });
 
 test('룰렛 화면: 점점 느려지다가 뽑힌 규칙에서 멈춘다', () => {
-  for (let chosen = 0; chosen < 4; chosen++) {
+  const count = MUTATORS.length;
+  for (let chosen = 0; chosen < count; chosen++) {
     let previous = -1, changes = [];
+    const seen = new Set();
     for (let ms = 0; ms <= 2600; ms += 20) {
-      const frame = rouletteFrame(ms, chosen, 4);
-      assert.ok(frame.index >= 0 && frame.index < 4);
+      const frame = rouletteFrame(ms, chosen, count);
+      assert.ok(frame.index >= 0 && frame.index < count);
+      seen.add(frame.index);
       assert.ok(frame.step >= previous, '되돌아가지 않는다');
       if (frame.step !== previous) changes.push(ms);
       previous = frame.step;
       assert.equal(frame.settled, ms >= 2200);
       if (frame.settled) assert.equal(frame.index, chosen);
     }
+    assert.equal(seen.size, count);
     assert.ok(changes.at(-1) - changes.at(-2) > changes[3] - changes[2], '뒤로 갈수록 천천히 바뀐다');
   }
-  assert.deepEqual(rouletteFrame(-50, 2, 4).step, 0);
+  assert.equal(rouletteFrame(-50, 2, count).step, 0);
 });
 
 test('돌발 규칙을 걸어도 허용한 조합은 모든 레이스 맵을 완주할 수 있다', () => {
   for (const map of MAPS.filter(map => map.rules.includes('race'))) {
-    const usual = allowedMutators(map.id).length ? drive(map.id, null, true) : null;
+    const usual = drive(map.id, null, true);
     for (const mutator of allowedMutators(map.id)) {
       const terrain = drive(map.id, mutator.id);
       assert.equal(terrain.finished, true, JSON.stringify(terrain));
@@ -187,8 +263,8 @@ test('서버: 방장이 켠 방만 라운드마다 돌발 규칙을 뽑아 모�
   await host.wait(roomWhere(r => r.phase === 'results'));
   host.send({ type: 'next' });
   const second = (await host.wait(roomWhere(r => r.round === 2 && r.phase !== 'results'))).room;
-  if (second.mapId !== 'snow-jumps') assert.notEqual(second.mutator, first.mutator, '직전 판과 다른 규칙');
-  else assert.equal(second.mutator, null);
+  assert.ok(allowedMutators(second.mapId).some(item => item.id === second.mutator));
+  assert.notEqual(second.mutator, first.mutator, '직전 판과 다른 규칙');
 });
 
 test('서버: 돌발 규칙을 끄면 코스에 물리 값을 붙이지 않는다', async t => {

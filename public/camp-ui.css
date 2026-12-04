@@ -230,6 +230,14 @@ dialog{max-height:calc(100dvh - 2 * var(--screen-gap))}
 .player-card>.player-name,.player-card>.team-badge,.player-card>.camp-status{flex:none}
 .team-badge{display:inline-flex;align-items:center;gap:5px;max-width:100%;font-size:12px;font-weight:800;color:#283f31}.team-badge::before{content:'';width:12px;height:12px;flex:none;border-radius:50%;background:var(--team-color);border:1px solid #283f3160}
 .self-card #self-team{justify-self:center;grid-column:2}.self-card:has(#self-team:not([hidden])) .lobby-visual{grid-row:1/6}.self-card #lobby-character{grid-column:2}.team-standings{display:flex;gap:8px;overflow:auto;flex:none;margin-bottom:10px;max-height:110px}.team-standing{flex:1 0 145px;min-width:0;border-left:6px solid var(--team-color);border-radius:8px;background:#eee5cf;padding:8px 10px;color:#283f31}.team-standing strong,.team-standing span{display:block;font-size:12px}.team-standing span{margin-top:4px;overflow-wrap:anywhere}
+.team-standing{position:relative}
+.team-standing.out{filter:grayscale(1);opacity:.55}
+.team-alive{position:absolute;top:6px;right:10px;font-size:13px;color:#7a7a6a;font-weight:700}
+.team-alive em{font-style:normal;font-size:26px;color:var(--team-color);margin-right:1px}
+.team-pips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.team-pips i{width:20px;height:20px;border-radius:50% 50% 45% 45%;border:2px dashed #b5ad98;box-sizing:border-box;position:relative}
+.team-pips i:not(.on)::after{content:'';position:absolute;inset:7px 2px;border-top:2px solid #b5ad98;transform:rotate(-45deg)}
+.team-pips i.on{background:var(--team-color);border:2px solid #fff;box-shadow:0 0 0 1px var(--team-color),0 2px 4px rgba(0,0,0,.25)}
 /* 홈 헤더 타이틀 옆 만든이 표기 */
 .brand-credit{flex:none;align-self:center;margin-left:-8px;padding:4px 10px;border:1px solid #a5b092;border-radius:999px;background:#eee5cf;color:#41644a;font-size:12px;font-weight:700;letter-spacing:-.2px;line-height:1.2;white-space:nowrap}
 @media(max-width:760px){.brand-credit{margin-left:0;padding:3px 8px;font-size:11px}}
@@ -264,9 +272,9 @@ dialog{max-height:calc(100dvh - 2 * var(--screen-gap))}
 @keyframes fx-urge{to{transform:translateX(-50%) scale(1.07)}}
 
 /* 돌발 규칙 룰렛: 출발 전 3초 동안 뽑는 과정을 보여 주고, 경기 중에는 맵 이름 아래에 작게 남깁니다. */
-.mutator-roulette{position:absolute;z-index:13;top:27%;left:50%;transform:translate(-50%,-50%);min-width:min(420px,calc(100% - 40px));padding:18px 30px 20px;border-radius:26px;background:#294432f5;border:3px solid #c5a15a;color:#f4e8c9;text-align:center;box-shadow:0 12px 34px #203b3055;pointer-events:none}
+.mutator-roulette{position:absolute;z-index:13;top:27%;left:50%;transform:translate(-50%,-50%);width:min(420px,calc(100% - 32px));padding:18px clamp(14px,4vw,30px) 20px;border-radius:26px;background:#294432f5;border:3px solid #c5a15a;color:#f4e8c9;text-align:center;box-shadow:0 12px 34px #203b3055;pointer-events:none}
 .mutator-roulette small{display:block;font-size:12px;letter-spacing:1.5px;color:#d7dcc2}
-.mutator-roulette strong{display:block;margin-top:6px;font-family:'Trebuchet MS',sans-serif;font-weight:900;font-size:clamp(30px,4.6vw,56px);white-space:nowrap}
+.mutator-roulette strong{display:block;margin-top:6px;font-family:'Trebuchet MS',sans-serif;font-weight:900;font-size:clamp(26px,5.5vw,44px);overflow-wrap:anywhere}
 .mutator-roulette p{margin:8px 0 0;min-height:1.4em;font-size:clamp(12px,1.3vw,16px);color:#eee5cf}
 .mutator-roulette.settled{border-color:#ffd76a;animation:fx-settle .5s cubic-bezier(.2,.9,.3,1)}
 .mutator-roulette.settled strong{color:#ffd76a}

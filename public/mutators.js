@@ -1,4 +1,4 @@
-// 돌발 규칙: 방장이 켜면 라운드마다 하나를 뽑아 그 판의 물리 값만 바꿉니다. 모든 참가자에게 똑같이 적용됩니다.
+// 돌발 규칙: 방장이 켜면 라운드마다 하나를 뽑아 그 판의 물리나 화면에 적용합니다. 모든 참가자에게 똑같이 적용됩니다.
 import { PHYSICS } from './world.js';
 
 export const MUTATORS = [
@@ -6,14 +6,19 @@ export const MUTATORS = [
   { id: 'ice', name: '꽁꽁 빙판', icon: '🧊', tip: '모든 바닥이 미끄러워요. 미리 방향을 틀어요.', physics: { iceEverywhere: true } },
   { id: 'turbo', name: '터보', icon: '⚡', tip: '모두 1.3배 빠르게 달려요.', physics: { runSpeed: 13, iceForce: 10.4, iceMaxSpeed: 15 } },
   { id: 'giant', name: '거대 젤리', icon: '🐘', tip: '몸이 커져서 길이 좁아요. 몸싸움도 세져요.', physics: { bodyRadius: .8, bodySpacing: 1.9, maxPushImpulse: 12, diveKnockback: 20 }, scale: 1.45 },
+  { id: 'mini', name: '꼬마 젤리', icon: '🐭', tip: '몸이 작아지지만 친구와 부딪히면 더 멀리 밀려나요.', physics: { bodyRadius: PHYSICS.bodyRadius * .7, bodySpacing: PHYSICS.bodySpacing * .7, pushFactor: .9, maxPushImpulse: 14, diveKnockback: 22 }, scale: .7 },
+  { id: 'slider', name: '슬라이딩 대장', icon: '💥', tip: '더 자주 빠르게 슬라이딩해서 친구를 멀리 밀 수 있어요.', physics: { diveSpeed: 24, diveKnockback: 32, diveCooldown: .6 } },
+  { id: 'spring', name: '스프링 다리', icon: '🦘', tip: '점프하면 평소보다 더 높이 뛰어요.', physics: { jumpSpeed: PHYSICS.jumpSpeed * Math.sqrt(1.4) } },
+  { id: 'rubber', name: '고무 젤리', icon: '🏀', tip: '그냥 달리다 친구와 닿아도 둘 다 통통 튕겨요.', physics: { pushFactor: 1.55, maxPushImpulse: 24 } },
+  { id: 'fog', name: '안개', icon: '🌫️', tip: '안개가 짙어서 가까운 길만 보여요.', physics: {} },
 ];
 
 // 자동 주행 검증에서 완주하지 못한 조합입니다. tests/mutators.test.js가 이 표를 지킵니다.
 export const MUTATOR_EXCLUDED = {
-  // 가속과 점프 간격을 정밀하게 맞춘 맵은 돌발 규칙을 걸지 않습니다.
+  // 가속과 점프 간격을 정밀하게 맞춘 맵이라 기존 네 규칙은 제외합니다.
   'snow-jumps': ['lowgrav', 'ice', 'turbo', 'giant'],
-  // 원심력 원판·돌풍·탄성 기믹 위의 빙판은 버틸 수 없어 뺍니다.
-  'spin-city': ['ice'], 'wind-valley': ['ice'], 'pinball-park': ['ice'], 'chaos-crown': ['ice'],
+  // 원심력 원판·돌풍·탄성·소용돌이가 빙판 관성과 겹치는 조합은 뺍니다.
+  'spin-city': ['ice'], 'wind-valley': ['ice'], 'pinball-park': ['ice'], 'chaos-crown': ['ice'], 'choco-swamp': ['ice'],
 };
 
 const physicsCache = new Map();

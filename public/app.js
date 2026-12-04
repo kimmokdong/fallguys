@@ -674,7 +674,9 @@ function renderResults() {
   $('#team-standings').innerHTML = (room.teamStandings || []).map(t => {
     const team = TEAMS[t.team], series = room.settings.matchMode === 'series';
     const detail = series ? t.score+'점 · MVP '+t.mvps.map(p=>escapeHTML(p.name)).join(' · ') : room.matchOver ? (t.winner?'우승':t.bestRound+'라운드 탈락') : t.alive+'명 생존 · 최고 '+t.bestRound+'라운드';
-    return '<div class="team-standing" role="listitem" style="--team-color:'+team.hex+'"><strong>'+(series?t.rank+'위 · ':'')+team.name+'</strong><span>'+detail+'</span></div>';
+    // 생존자는 팀 색 젤리 점, 탈락자는 빈 점: 글자를 읽지 않아도 남은 인원이 보이게
+    const pips = series || !t.total ? '' : '<b class="team-alive" aria-hidden="true"><em>'+t.alive+'</em>/'+t.total+'</b><div class="team-pips" aria-hidden="true">'+'<i class="on"></i>'.repeat(t.alive)+'<i></i>'.repeat(t.total-t.alive)+'</div>';
+    return '<div class="team-standing'+(!series&&!t.alive&&!t.winner?' out':'')+'" role="listitem" style="--team-color:'+team.hex+'"><strong>'+(series?t.rank+'위 · ':'')+team.name+'</strong>'+pips+'<span>'+detail+'</span></div>';
   }).join('');
   const key = `${room.code}:${room.startsAt}`;
   if (resultsKey !== key) {

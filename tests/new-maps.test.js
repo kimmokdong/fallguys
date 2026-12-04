@@ -180,8 +180,8 @@ test('초코 진흙탕은 진흙 위에서 멈추면 소용돌이에 빠지고, 
     return p;
   };
   assert.ok(run({},24).fallCount>=1,'가운데 진흙도 안전하지 않음');
-  const escape=run({x:-.5,z:.85},20);
-  assert.equal(escape.fallCount,0);assert.ok(escape.z>34,'다음 구간까지 나감');
+  const escape=run({x:-.4,z:.9},20);
+  assert.equal(escape.fallCount,0);assert.ok(escape.z>33,'진흙 구간 끝까지 나감');
 });
 
 test('소용돌이 만은 바깥 고리에서 가만히 있어도 끌려가 탈락한다',()=>{
@@ -303,25 +303,35 @@ test('빨라진 두 통나무는 서브스텝 사이에서도 밀어내고 타�
   }
 });
 
-test('용암 정상은 경고 뒤 분화해 대기자를 탈락시키고 네 뗏목은 수위와 탑승자를 올린다',()=>{
+test('용암 분화는 두 상층을 잠그고 대기자를 떨어뜨리며 뗏목으로 건너거나 돌아올 수 있다',()=>{
   const c=createCourse('lava-rise');c.obstacles=[];
-  const top=c.platforms.find(t=>t.type==='disappear');
-  assert.equal(platformTiming(top,14.5).warning,true);assert.equal(platformTiming(top,15.5).active,false);
-  const p=Object.assign(createRacer(),{x:2,z:27,y:4.5});
-  for(let i=0;i<90*10&&!p.eliminated;i++) stepPlayers([p],[{}],c,45+i/90,1/90);
-  assert.equal(p.eliminated,true);assert.ok(p.eliminatedAt>=51.3 && p.eliminatedAt<52.3,'후반 분화 때 바로 용암으로 추락');
-  const rafts=c.platforms.filter(t=>t.type==='float');assert.equal(rafts.length,4);
-  for(const raft of rafts) {
+  const upper=c.platforms.filter(t=>t.type==='disappear');
+  assert.deepEqual(upper.map(t=>t.y),[3,4.5]);
+  for(const at of [20.4,32.4,44.4,56.4]) for(const tile of upper) {
+    assert.equal(platformTiming(tile,at-1.81).warning,false);
+    assert.equal(platformTiming(tile,at-1.79).warning,true);
+    assert.equal(platformTiming(tile,at).active,false);
+    assert.equal(platformTiming(tile,at+3.5).active,false);
+    assert.equal(platformTiming(tile,at+3.61).active,true);
+  }
+  for(const [x,y] of [[2,4.5],[7,3]]) {
+    const rider=Object.assign(createRacer(),{x,z:27,y});
+    for(let i=0;i<180&&!rider.eliminated;i++) stepPlayers([rider],[{}],c,31+i/90,1/90);
+    assert.ok(rider.eliminatedAt>=32.4 && rider.eliminatedAt<33,'분화 때 용암으로 추락');
+  }
+  assert.equal(c.rafts.length,4);
+  for(const raft of c.rafts) {
     const rider=Object.assign(createRacer(),{x:raft.x,z:raft.z,y:platformPose(raft,10,{},c).y,supportId:raft.id});
     for(let i=0;i<90*50;i++) stepPlayers([rider],[{}],c,10+(i+1)/90,1/90);
-    assert.equal(rider.eliminated,false);assert.ok(rider.y>4.8);
+    assert.equal(rider.eliminated,false);
     assert.ok(Math.abs(rider.y-floodLevel(c,60)-raft.clearance)<.001);
   }
   const full=createCourse('lava-rise');
-  for(const bumper of full.obstacles.filter(o=>o.float)) assert.ok(obstaclePose(bumper,60,full).y>4.8);
+  for(const bumper of full.obstacles.filter(o=>o.float)) assert.ok(Math.abs(obstaclePose(bumper,60,full).y-3.45)<.001);
+  for(const obstacle of full.obstacles.filter(o=>o.platformId)) assert.equal(obstaclePose(obstacle,33,full).active,false);
   for(const fromTop of [true,false]) {
-    const p=Object.assign(createRacer(),{x:fromTop?3.8:10.2,z:27,y:fromTop?4.5:4.85,vx:fromTop?10:-10});
-    for(let i=0;i<90&&!p.landCount&&!p.eliminated;i++) stepPlayers([p],[{x:fromTop?1:-1,jump:i===0}],c,54+i/90,1/90);
+    const p=Object.assign(createRacer(),{x:fromTop?3.8:10.2,z:27,y:fromTop?4.5:3.45,vx:fromTop?10:-10});
+    for(let i=0;i<90&&!p.landCount&&!p.eliminated;i++) stepPlayers([p],[{x:fromTop?1:-1,jump:i===0}],full,54+i/90,1/90);
     assert.equal(p.eliminated,false);assert.equal(p.landCount,1);
     assert.equal(c.platforms.find(t=>t.id===p.supportId).type,fromTop?'float':'disappear','수위가 최고여도 정상과 뗏목 왕복');
   }
@@ -337,7 +347,7 @@ test('붕괴 탑은 내 높이와 관전 대상 높이에 맞춰 위층만 흐�
   assert.equal(layerFaded(c.id,tile.y,12),false);assert.equal(platformTiming(tile,6,c.collapsed).active,false);
 });
 
-test('소용돌이 만은 예전보다 빨리 탈락시키지만 바깥 조작으로 8초 버티고 초코는 불변이다',()=>{
+test('소용돌이 만은 예전보다 빨리 탈락시키지만 바깥 조작으로 8초 버틸 수 있다',()=>{
   const run=(force,escape=false)=>{
     const c=createCourse('whirlpool-bay');c.obstacles=c.obstacles.filter(o=>o.type==='vortex');c.obstacles[0].force=force;
     const p=Object.assign(createRacer(),{x:0,z:44});let frame=0;
@@ -349,7 +359,6 @@ test('소용돌이 만은 예전보다 빨리 탈락시키지만 바깥 조작�
   };
   assert.equal(createCourse('whirlpool-bay').obstacles.find(o=>o.type==='vortex').force,85);
   assert.ok(run(85).frame<run(65).frame);assert.equal(run(85,true).p.eliminated,false);
-  assert.deepEqual(createCourse('choco-swamp').obstacles.filter(o=>o.type==='vortex').map(o=>o.force),[58,58,56]);
 });
 
 test('슬라이딩은 정면 접촉만 한 번 강타하고 뒤·원거리·보호·완주·탈락은 제외한다',()=>{

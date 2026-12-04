@@ -504,7 +504,7 @@ export class GameScene {
     this.mode = mode;
     this.playerId = options.playerId;
     this.mapId = options.mapId; this.rule = options.rule;
-    // 거대 젤리 판에서는 서버의 몸 크기에 맞춰 캐릭터를 키웁니다.
+    // 거대·꼬마 젤리 판에서는 서버의 몸 크기에 맞춰 캐릭터 크기를 바꿉니다.
     this.mutator = options.mutator; this.avatarScale = mode === 'race' ? mutatorScale(options.mutator) : 1;
     this.cameraReady = false;
     this.camera.fov = mode === 'race' ? 48 : 40;
@@ -514,7 +514,8 @@ export class GameScene {
       this.course = createCourse(options.mapId || MAPS[0].id, options.rule, options.seed);
       const sky = this.course.colors?.sky || '#bec9fa';
       this.scene.background = new THREE.Color(sky);
-      this.scene.fog = new THREE.Fog(sky, 62, 170);
+      // 추적 카메라의 위치와 각도를 감안해 캐릭터 앞 약 24에서 안개가 가장 짙어지게 합니다.
+      this.scene.fog = options.mutator === 'fog' ? new THREE.Fog(sky, 24, 40) : new THREE.Fog(sky, 62, 170);
       this.buildCourse();
       this.setPlayers(this.roster);
       this.camera.position.set(0, 11, -13);
@@ -953,9 +954,10 @@ export class GameScene {
       const tell = ['disappear','collapse','sink','signal'].includes(platform.type) && !platform.fake;
       if (tell) this.ring(group, '#fff7d7', [0, 0.07, 0], [Math.min(platform.w, platform.d) * 0.26, Math.min(platform.w, platform.d) * 0.26, 0.65], true);
       if (tell) {
-        const warning = this.label(course.id==='lava-rise'?'곧 분화해요!':'곧 사라져요!' , '#a24e28', '#fff1cf', 4.4);
-        warning.position.set(0, 1.25, course.id==='lava-rise'?-platform.d/2+.8:0); warning.visible = false; group.add(warning);
-        const bar = this.box(group, GOLD, [0, 0.1, -platform.d / 2 + 0.8], [platform.w - 1, 0.09, 0.35]);
+        const eruption = course.id === 'lava-rise';
+        const warning = this.label(eruption ? '곧 분화해요!' : '곧 사라져요!', '#a24e28', '#fff1cf', 4.4);
+        warning.position.set(0, 1.25, eruption ? -platform.d/2+.8 : 0); warning.visible = false; group.add(warning);
+        const bar = this.box(group, eruption ? '#ff942f' : GOLD, [0, 0.1, -platform.d / 2 + 0.8], [platform.w - 1, 0.09, 0.35]);
         group.userData.warning = warning; group.userData.warningBar = bar;
       }
       if (platform.d > 10) {
@@ -1052,12 +1054,16 @@ export class GameScene {
         this.ring(group, '#fff7e8', [0, h / 2, 0], [w / 2, d / 2, Math.max(0.5, h * 0.28)], true);
         if (type === 'pendulum') this.mesh(group, 'cylinder', '#eeeaff', [0, h + 1.7, 0], [0.05, 3.4, 0.05]);
       } else if (type === 'fan') {
-        // fan의 w/d/h는 충돌 벽이 아니라 바람이 부는 영역이다.
-        this.mesh(group, 'box', '#dcffff', [0, 0.09, 0], [w, 0.045, d], { transparent: true, opacity: 0.25, depthWrite: false });
+        // 공전 선풍기는 원점에서 앞쪽으로 바람을 보내고, 고정 선풍기는 바람 영역 끝에 놓입니다.
+        const windOffset = obstacle.orbitRadius ? d / 2 : 0;
+        this.mesh(group, 'box', '#dcffff', [0, 0.09, windOffset], [w, 0.045, d], { transparent: true, opacity: 0.25, depthWrite: false });
         const machine = new THREE.Group();
         const direction = Math.sign(obstacle.force || 1);
-        machine.position.set(obstacle.axis === 'x' ? -direction * (w / 2 + 1.4) : 0, 1.8, obstacle.axis === 'z' ? -direction * (d / 2 + 1.4) : 0);
-        machine.rotation.y = obstacle.axis === 'x' ? direction * Math.PI / 2 : direction < 0 ? Math.PI : 0;
+        machine.position.y = 1.8;
+        if (!obstacle.orbitRadius) {
+          machine.position.set(obstacle.axis === 'x' ? -direction * (w / 2 + 1.4) : 0, 1.8, obstacle.axis === 'z' ? -direction * (d / 2 + 1.4) : 0);
+          machine.rotation.y = obstacle.axis === 'x' ? direction * Math.PI / 2 : direction < 0 ? Math.PI : 0;
+        }
         group.add(machine);
         this.box(machine, color, [0, 0, 0], [3.2, 3.2, 1.2]);
         this.ring(machine, '#f5fffe', [0, 0, 0.625], [1.25, 1.25, 0.65]);
@@ -1071,6 +1077,7 @@ export class GameScene {
         this.sphere(blades, GOLD, [0, 0, 0.02], [0.13, 0.13, 0.06]);
         group.userData.blades = blades;
         const wind = new THREE.Group();
+        wind.position.z = windOffset;
         group.add(wind);
         for (let i = 0; i < 9; i++) {
           const streak = this.mesh(wind, 'box', '#efffff', [0, 0.9 + (i % 3) * 0.72, 0], obstacle.axis === 'x' ? [1.1, 0.035, 0.055] : [0.055, 0.035, 1.1], { transparent: true, opacity: 0.52, depthWrite: false });
@@ -1415,7 +1422,7 @@ export class GameScene {
             ? this.material(CAMP.hazard, { emissive: CAMP.hazard, emissiveIntensity: .5 }) : group.userData.jellyMaterial;
           if (group.userData.warning) {
             group.userData.warning.visible = timing.warning;
-            group.userData.warningBar.scale.x = (data.w - 1) * Math.max(0.01, Math.min(1, timing.remaining));
+            group.userData.warningBar.scale.x = (data.w - 1) * Math.max(0.01, Math.min(1, timing.remaining / (data.warningDuration ?? 1)));
             group.userData.warningBar.visible = timing.warning;
           }
         }
