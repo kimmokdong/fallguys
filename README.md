@@ -353,6 +353,14 @@ Caddy 인증서는 Docker 볼륨에 보존되며 서비스는 재부팅 후 자�
 
 ### 검증
 
+#### 2026-12-10 배포 검증 (93a7edd, iceman 접속자를 장부에 더하기)
+
+- 기능 브랜치 `feat/dynamic-map-devices`의 `93a7edd`를 `deploy/pack.sh`로 묶었습니다(패키지 sha256 `e146a9c1…83b6368e`). 패키지 안 `npm test`와 서버 안 새 game 이미지의 `npm test` 모두 207개 통과했습니다.
+- 접속자 0명 확인 후 game 컨테이너만 교체했습니다. `COMPOSE_GAME_ONLY`(환경 변수 `ICEMAN_STATUS_URL` 추가), `JELLY_HTTP=200`, `PAINT_HTTP=200`, `DEPLOYED=93a7edd`, `ACCESS_RESTORED`(SSH 규칙 `lightsail-connect`·`lightsail-connect-ipv6`만 유지), `EXIT=0`
+- 공개 `/healthz`가 `{"ok":true,"rooms":0,"connections":0,"capacity":190,"limit":240,"available":240,"state":"free","icemanLoad":0,"peerAvailable":93,"peerState":"free"}`로 `icemanLoad`를 포함해 응답했습니다.
+- 서버 안에서 game 컨테이너가 `http://iceman:5179/status`를 읽어 `{"ok":true,"rooms":0,"players":0,"load":0}`을 받았고, iceman 컨테이너(`e7226f7`)도 이 서버의 `/healthz`를 읽었습니다. iceman에 실제 방을 열어 숫자가 줄어드는 것은 운영에서 확인하지 않았습니다(로컬에서는 젤리 210명일 때 iceman이 가득, iceman 10명 때문에 젤리 8번째 방 거절을 확인).
+- 로컬 `compose.yaml`의 커밋 안 된 `mem_limit: 768m`은 넣지 않았습니다. 운영은 512MiB 그대로입니다.
+
 #### 2026-12-04 배포 검증 (cdf8f88, 맵 밸런스·돌발 규칙 5종)
 
 - 기능 브랜치 `feat/dynamic-map-devices`의 `cdf8f88`를 `deploy/pack.sh`로 묶었습니다(패키지 sha256 `268260a6…03793beb`). 패키지 안 `npm test`와 서버 안 새 game 이미지의 `npm test`가 각각 **206개 통과, 실패 0개**였습니다. CloudShell에 올린 패키지·배포 스크립트 해시가 로컬과 같았습니다.
