@@ -229,6 +229,21 @@ test('이웃 게임 부하는 가중치만큼 더하고, 이웃 허가는 내부
   assert.equal((await (await fetch(loaded.url + '/healthz')).json()).available, 138, '이웃이 예약 포함 load를 주면 그 값을 쓴다');
 });
 
+test('세 번째 게임(iceman) 부하도 가중치만큼 장부에 더하고 본 값을 상태에 싣는다', async (t) => {
+  const iceman = http.createServer((req, res) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify({ ok: true, rooms: 2, players: 12, load: 45 })); });
+  iceman.listen(0, '127.0.0.1');
+  await once(iceman, 'listening');
+  t.after(() => new Promise((done) => iceman.close(done)));
+  const icemanStatusUrl = `http://127.0.0.1:${iceman.address().port}/status`;
+  for (const icemanWeight of [-1, NaN, '1']) assert.throws(() => createGameServer({ icemanWeight }), RangeError);
+  const health = async (app) => (await fetch(app.url + '/healthz')).json();
+  assert.deepEqual(await health(await setup(t, { capacity: 100, serverLimit: 200, icemanStatusUrl })),
+    { ok: true, rooms: 0, connections: 0, capacity: 100, limit: 200, available: 155, state: 'free', icemanLoad: 45 }, '200 - 45×1, 한 반(30) 더 열어도 여유선 100 이하');
+  assert.equal((await health(await setup(t, { capacity: 100, serverLimit: 200, icemanStatusUrl, icemanWeight: 2 }))).available, 110, '가중치 2면 45×2');
+  assert.deepEqual(await health(await setup(t, { capacity: 100, serverLimit: 200, icemanStatusUrl: 'http://127.0.0.1:1/status' })),
+    { ok: true, rooms: 0, connections: 0, capacity: 100, limit: 200, available: 200, state: 'free', icemanLoad: 0 }, 'iceman을 못 읽으면 0명으로 본다');
+});
+
 test('상태 조회의 연결 수는 방 입장 전 연결도 포함하고 종료 뒤 감소한다', async (t) => {
   const app = await setup(t), health = async () => (await fetch(app.url + '/healthz')).json();
   const member = await client(app.url);

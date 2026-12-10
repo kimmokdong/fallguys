@@ -49,12 +49,12 @@ const ANNOUNCE_DELAY_MS = 250;
 const ROOM_RESERVE_MS = 10 * 60_000;
 const PEER_ROOM_SIZE = 31; // 페인트 방 하나: 플레이어 30명 + 관전 방장 1명
 const ADMIT_HOLD_MS = 20_000; // 페인트에 허가한 방이 페인트 /health에 잡힐 때까지 장부에 남겨 둡니다.
-export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_000, trustProxy = false, allowedOrigins = [], limits = {}, capacity = 190, serverLimit = 240, peerStatusUrl = '', peerWeight = 2, peerCapacity = 63, peerLimit = 93, log = console } = {}) {
+export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_000, trustProxy = false, allowedOrigins = [], limits = {}, capacity = 190, serverLimit = 240, peerStatusUrl = '', peerWeight = 2, peerCapacity = 63, peerLimit = 93, icemanStatusUrl = '', icemanWeight = 1, log = console } = {}) {
   for (const [name, value] of Object.entries({ capacity, serverLimit, peerCapacity, peerLimit })) {
     if (!Number.isInteger(value) || value <= 0) throw new RangeError(`${name}은(는) 양의 정수여야 합니다.`);
   }
   if (serverLimit < capacity || peerLimit < peerCapacity) throw new RangeError('허가 기준은 여유 기준보다 작을 수 없습니다.');
-  if (typeof peerWeight !== 'number' || !Number.isFinite(peerWeight) || peerWeight < 0) throw new RangeError('이웃 게임 가중치는 0 이상의 수여야 합니다.');
+  for (const weight of [peerWeight, icemanWeight]) if (typeof weight !== 'number' || !Number.isFinite(weight) || weight < 0) throw new RangeError('이웃 게임 가중치는 0 이상의 수여야 합니다.');
   const limit = { ...DEFAULT_LIMITS, ...limits };
   const origins = new Set(allowedOrigins.map((origin) => String(origin).trim().replace(/\/+$/, '').toLowerCase()).filter(Boolean));
   // ponytail: 방은 단일 Node 프로세스의 메모리에 보관. 다중 서버 운영 때 공유 저장소를 추가한다.
@@ -64,16 +64,23 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
 
   // 이웃 게임 부하는 10초마다 한 번만 읽어 둡니다. 못 읽으면 0으로 봅니다(꺼진 서버는 CPU를 쓰지 않습니다).
   // shortcut: 이웃 조회 실패 시 여유가 실제보다 후하게 나올 수 있음, 운영에서 실패가 잦으면 마지막 값 유지로 바꾼다.
-  const peer = { count: 0, at: -Infinity, refreshing: null };
+  // iceman: 같은 서버의 세 번째 게임 「우리가 되찾은 크리스마스」(icemanStatusUrl = 그 서버의 /status, load = 예약 포함 인원).
+  // 1명을 젤리 icemanWeight(1)명분으로 셉니다(2026-12-10 실제 서버 실측 0.5~0.7명분을 올림). 그 게임은 이 서버의 /healthz를 읽어 스스로 허가를 판단합니다.
+  // shortcut: iceman의 새 방은 최대 10초 뒤에 장부에 잡힘, 여러 게임에서 같은 순간에 반을 열어 허가선을 넘는 일이 생기면 /admit처럼 미리 묻게 바꾼다.
+  const peer = { count: 0, iceman: 0, at: -Infinity, refreshing: null };
+  async function readLoad(url) {
+    if (!url) return 0;
+    try {
+      const body = await (await fetch(url, { signal: AbortSignal.timeout(1_500) })).json();
+      const load = body?.load ?? body?.connections;
+      return Number.isFinite(load) ? load : 0;
+    } catch { return 0; }
+  }
   function refreshPeer(now) {
-    if (!peerStatusUrl || now - peer.at < 10_000) return peer.refreshing || Promise.resolve();
+    if ((!peerStatusUrl && !icemanStatusUrl) || now - peer.at < 10_000) return peer.refreshing || Promise.resolve();
     peer.at = now;
     peer.refreshing = (async () => {
-      try {
-        const body = await (await fetch(peerStatusUrl, { signal: AbortSignal.timeout(1_500) })).json();
-        const load = body?.load ?? body?.connections;
-        peer.count = Number.isFinite(load) ? load : 0;
-      } catch { peer.count = 0; }
+      [peer.count, peer.iceman] = await Promise.all([readLoad(peerStatusUrl), readLoad(icemanStatusUrl)]);
       peer.refreshing = null;
     })();
     return peer.refreshing;
@@ -98,8 +105,9 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
     return used + cost > capacity || peerAfter > peerCapacity ? 'busy' : 'free';
   }
   function capacityStatus(now) {
-    const peers = peerLoad(now), used = ownLoad(now) + peerWeight * peers;
+    const peers = peerLoad(now), used = ownLoad(now) + peerWeight * peers + icemanWeight * peer.iceman;
     const status = { capacity, limit: serverLimit, available: Math.max(0, Math.floor(serverLimit - used)), state: judge(used, MAX_PLAYERS) };
+    if (icemanStatusUrl) status.icemanLoad = peer.iceman; // iceman이 자기 몫을 빼고 지금 값으로 다시 셀 때 씁니다.
     if (peerStatusUrl) {
       status.peerAvailable = Math.max(0, Math.floor(Math.min(peerWeight ? (serverLimit - used) / peerWeight : Infinity, peerLimit - peers)));
       status.peerState = judge(used, peerWeight * PEER_ROOM_SIZE, peers + PEER_ROOM_SIZE);
@@ -756,6 +764,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     peerCapacity: number(process.env.PEER_CAPACITY),
     peerLimit: number(process.env.PEER_LIMIT),
     peerWeight: Number(process.env.PEER_WEIGHT) >= 0 && process.env.PEER_WEIGHT.trim() ? Number(process.env.PEER_WEIGHT) : undefined,
+    icemanStatusUrl: process.env.ICEMAN_STATUS_URL,
+    icemanWeight: Number(process.env.ICEMAN_WEIGHT) >= 0 && process.env.ICEMAN_WEIGHT.trim() ? Number(process.env.ICEMAN_WEIGHT) : undefined,
   });
   const port = Number(process.env.PORT || 3000);
   const host = process.env.HOST || '0.0.0.0';

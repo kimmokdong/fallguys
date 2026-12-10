@@ -10,6 +10,8 @@ services:
       TRUST_PROXY: "1"
       # 같은 서버의 캠프 페인트 접속자도 홈 화면 '여유' 계산에 넣습니다(공유 프록시 네트워크의 camp-paint-web 경유).
       PEER_STATUS_URL: http://camp-paint-web/health
+      # 같은 서버의 세 번째 게임 「우리가 되찾은 크리스마스」(iceman) 접속자도 같은 장부에 넣습니다. 그 서버가 꺼져 있으면 0명으로 봅니다.
+      ICEMAN_STATUS_URL: http://iceman:5179/status
     # 게임 서버는 디스크에 쓰지 않습니다. 권한과 자원을 최소로 제한합니다.
     read_only: true
     cap_drop:
