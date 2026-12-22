@@ -31,6 +31,10 @@ export function eliminationQuota(count, round) {
 }
 
 export const hasNextRound = room => room.settings.matchMode==='series' ? room.round<room.settings.rounds : room.settings.matchMode==='elimination' && !room.matchOver;
+// 경기 중에는 낙하 직후부터 투표합니다. 결과 발표 뒤에는 동시 낙하로 함께 통과한 사람을 제외합니다.
+export function canVote(room, player, racer = player?.racer) {
+  return Boolean(room?.ballot && player && (player.eliminated || (room.phase === 'playing' && racer?.eliminated)));
+}
 export const isSuccessful = row => ['finished','survived','winner'].includes(row.status);
 export const placeLabel = row => row.status==='dnf' ? '미완주' : row.status==='eliminated' && row.rank==null ? '탈락' : `${row.rank}위`;
 

@@ -2,7 +2,7 @@ import { MAPS, createCourse, availableMaps, SIGNALS, signalState } from './world
 import { CHARACTERS, COLORS, EMOTES, GIMMICKS, TEAMS } from './catalog.js';
 import { GameScene } from './scene.js';
 import { AWARDS, resultOrder, revealedCount, roundPoints, sharedRank } from './results.js';
-import { hasNextRound, isSuccessful, placeLabel } from './match.js';
+import { hasNextRound, canVote, isSuccessful, placeLabel } from './match.js';
 import { GameAudio } from './audio.js';
 import { StateDecoder } from './network.js';
 import { playerEvents, RankTracker, Streak } from './juice.js';
@@ -77,9 +77,9 @@ function runRoulette() {
 }
 // 탈락자 투표: 관전 화면에서는 탈락한 사람에게만, 결과 화면에서는 모두에게 현황을 보여 줍니다.
 const netIdOf = id => room?.players.find(p => p.id === id)?.netId;
-const isOut = id => Boolean(room?.players.find(p => p.id === id)?.eliminated || latestState?.players.find(p => p.id === id)?.eliminated);
 function renderBallot() {
-  const ballot = room?.ballot, voter = isOut(myId), votes = Object.values(ballot?.votes || {}), mine = ballot?.votes[netIdOf(myId)];
+  const voter = canVote(room, room?.players.find(p => p.id === myId), latestState?.players.find(p => p.id === myId));
+  const ballot = room?.ballot, votes = Object.values(ballot?.votes || {}), mine = ballot?.votes[netIdOf(myId)];
   for (const panel of document.querySelectorAll('.ballot')) {
     const inResults = Boolean(panel.closest('#results-overlay'));
     panel.hidden = !ballot || !(inResults ? room.phase === 'results' : voter);
@@ -99,7 +99,16 @@ function renderBallot() {
     }
   }
 }
-document.addEventListener('click', event => { const button = event.target.closest('[data-vote]'); if (button && !button.disabled) send({ type: 'vote', option: button.dataset.vote }); });
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-vote]');
+  if (!button || button.disabled || !room?.ballot) return;
+  const option = button.dataset.vote;
+  if (send({ type: 'vote', startsAt: room.startsAt, option })) {
+    // 전체 득표 방송을 기다리지 않고 내 선택부터 표시합니다.
+    room.ballot.votes[netIdOf(myId)] = option;
+    renderBallot();
+  }
+});
 
 // 응원·감정표현: 달리는 친구는 머리 위에, 관전 중이거나 결과 화면이면 화면 왼쪽에 이름과 함께 떠오릅니다.
 let emoteAt = 0;
@@ -112,7 +121,7 @@ function placeEmotes() {
 function sendEmote(index) {
   if (!room || room.phase === 'lobby' || performance.now() - emoteAt < 1000) return;
   emoteAt = performance.now();
-  send({ type: 'emote', emote: index }); replay($('#emote-bar').children[index], 'sent');
+  send({ type: 'emote', startsAt: room.startsAt, emote: index }); replay($('#emote-bar').children[index], 'sent');
 }
 $('#emote-bar').addEventListener('click', event => { const button = event.target.closest('[data-emote]'); if (!button) return; sendEmote(Number(button.dataset.emote)); if (event.detail) button.blur(); });
 function showEmotes(list) {
@@ -193,7 +202,8 @@ function mapArt(map, index, course = createCourse(map.id)) {
       if (!inner) return '<circle cx="'+n.x+'" cy="'+n.y+'" r="'+r+'" fill="'+p.color+'" stroke="#344839" stroke-width=".7"/>';
       return '<path d="M '+(-r)+' 0 A '+r+' '+r+' 0 0 1 '+(-r*cos)+' '+(-r*sin)+' L '+(-inner*cos)+' '+(-inner*sin)+' A '+inner+' '+inner+' 0 0 0 '+(-inner)+' 0 Z" transform="translate('+n.x+' '+n.y+') rotate('+(-p.rotation*180/Math.PI)+')" fill="'+p.color+'" stroke="#344839" stroke-width=".7"/>';
     }
-    return '<rect x="'+(-p.w*scale/2)+'" y="'+(-p.d*scale/2)+'" width="'+p.w*scale+'" height="'+p.d*scale+'" rx="1" transform="translate('+n.x+' '+n.y+') rotate('+(-(p.rotation||0)*180/Math.PI)+')" fill="'+(p.fake?map.colors.floor:['collapse','disappear','sink'].includes(p.type)?'#c5a15a':p.type==='boost'?'#d9a13c':p.type==='mud'?'#5a3f2b':map.colors.floor)+'" stroke="#344839" stroke-width=".7"/>';
+    const late = p.openAt ? ' fill-opacity=".45" stroke-dasharray="2 1"' : '';
+    return '<rect x="'+(-p.w*scale/2)+'" y="'+(-p.d*scale/2)+'" width="'+p.w*scale+'" height="'+p.d*scale+'" rx="1" transform="translate('+n.x+' '+n.y+') rotate('+(-(p.rotation||0)*180/Math.PI)+')" fill="'+(p.fake?map.colors.floor:['collapse','disappear','sink'].includes(p.type)?'#c5a15a':p.type==='boost'?'#d9a13c':p.type==='mud'?'#5a3f2b':map.colors.floor)+'" stroke="#344839" stroke-width=".7"'+late+'/>';
   }).join('');
   const flags=course.checkpoints.map((p,i)=>{const n=project(p);return '<circle cx="'+n.x+'" cy="'+n.y+'" r="6" fill="#ead9a4"/><text x="'+n.x+'" y="'+(n.y+3)+'" text-anchor="middle" fill="#283f31" font-size="8">'+(i+1)+'</text>';}).join('');
   const f=course.finish?project(course.finish):null;
@@ -306,7 +316,7 @@ function onMessage(message) {
     syncView();
   } else if (message.type === 'state') {
     latestState = message; stateAt = performance.now(); scene?.updateState(message); renderRaceState();
-  } else if (message.type === 'ballot') { if (room) { room.ballot = message.ballot; renderBallot(); } }
+  } else if (message.type === 'ballot') { if (room?.ballot && message.startsAt === room.startsAt) { room.ballot = message.ballot; renderBallot(); } }
   else if (message.type === 'emotes') showEmotes(message.list);
   else if (message.type === 'error') {
     toast(message.message);
@@ -568,6 +578,7 @@ function renderRoom(previous) {
       $('#intro-rule').textContent=activeCourse.tip; $('#controls-rule').textContent=activeCourse.tip;
     }
     if (previous?.startsAt !== room.startsAt) {
+      $('#cheer-layer').replaceChildren();
       latestState=null; scene?.beginRound(room.startsAt); sound.unlock(); soundState = null; watchId = null; watchOptionsKey = ''; countdownSound = 0; resetJuice(); runRoulette();
     }
     if (room.phase === 'playing' && previous?.phase === 'countdown') sound.play('go');

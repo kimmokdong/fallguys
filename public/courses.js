@@ -63,6 +63,7 @@ export function mirrorCourse(c) {
   const negate = (item, ...keys) => { for (const key of keys) if (item[key]) item[key] = -item[key]; };
   for (const t of c.platforms) {
     flip(t); negate(t, 'rotation', 'pushX', 'dirX');
+    if (t.type === 'crown-bridge') t.turn = -1;
     if (t.type === 'rotating' || (t.type === 'conveyor' && t.axis === 'x')) negate(t, 'speed');
     if (t.type === 'moving' && t.axis === 'x') t.phase = (t.phase || 0) + Math.PI;
   }
@@ -113,10 +114,10 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
     return o('roller', a.x - dirZ * lane, a.z + dirX * lane, 1.9, 1.9, 1.3, { y: a.y, dirX, dirZ, length, flat, run: length - flat * 2, rise: b.y - a.y, period, phase, speed: 0, ...extra });
   };
   // 뒤처진 사람을 돕는 부스터입니다. 선두가 지나간 뒤 깃발 바로 앞에 열립니다.
-  const lateBoost = (openAt, ...segments) => {
+  const lateBoost = (openAt, segments, power = 28, lift) => {
     for (const i of segments) {
       const a = c.path[i], b = c.path[i + 1], length = Math.hypot(b.x - a.x, b.z - a.z), dirX = (b.x - a.x) / length, dirZ = (b.z - a.z) / length;
-      p(a.x + dirX * 3.4, a.z + dirZ * 3.4, 3.2, 3.2, a.y + .05, { type: 'boost', dirX, dirZ, power: 28, openAt });
+      p(a.x + dirX * 3.4, a.z + dirZ * 3.4, 3.2, 3.2, a.y + .05, { type: 'boost', dirX, dirZ, power, lift, openAt });
     }
   };
   const bridge = (a, b, width = 10, extra = {}) => {
@@ -276,14 +277,15 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
         const [, turn1, turn2, turn3, turn4, turn5, finish] = c.path;
         c.waypoints = [turn1, turn2, turn3, point([13,47.5]), point([5.5,47.5]), turn4, turn5, point([3.5,80.8]), point([10.5,80.8]), finish];
         const shield = o('wall', -5.7, 50.3, 6.4, .42, .85, { rotation: Math.PI / 4, fence: true });
-        lateBoost(22,1,2,4);
+        // 회전봉에 닿기 전에 착지해 다시 조향할 수 있도록 낮게 튕깁니다.
+        lateBoost(22,[0,2],32,.5);
         o('sprinkler', -4, 52, 10, 1.15, .8, { speed: Math.PI / 4, force: 16, shield });
         break;
       }
       case 'spin-city':
         route([[0,6],[0,32],[26,32],[26,6],[26,-18],[0,-18]], 12);
         spin(0,25,11); Object.assign(turntable(14,32,14,-2.3),{fling:9}); Object.assign(turntable(26,15,14,2),{fling:9}); spin(26,-10,11,-1.2); spin(8,-18,11,.7);
-        lateBoost(20,0,3,4);
+        lateBoost(20,[0,3]);
         break;
       case 'cloud-hop': {
         c.path = [[0,6],[0,22],[12,34],[26,34],[26,52],[10,64],[-5,64]].map(point);
@@ -300,9 +302,9 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
         // 금 간 얼음: 앞사람이 밟으면 잠시 뒤 깨지므로 뒷사람은 옆 칸으로 돌아갑니다.
         c.platforms = c.platforms.filter(t => !(t.x === 40 && t.z === 12));
         p(33.4,12,5.2,15,0,{type:'ice'}); p(43,12,4,15,0,{type:'ice'});
-        for (const z of [7,12,17]) p(38.5,z,5,5,0,{type:'collapse',delay:.9,recover:3,color:'#bfe3ea'});
+        for (const z of [7,12,17]) p(38.5,z,5,5,0,{type:'collapse',ice:true,delay:.9,recover:3,color:'#bfe3ea'});
         roller(point([28,48]),point([0,48]),4.6,4.2,0,{flat:0,snow:true}); roller(point([28,48]),point([0,48]),-4.6,4.2,2.1,{flat:0,snow:true});
-        lateBoost(22,0,1,2);
+        lateBoost(22,[0]);
         break;
       case 'neon-factory': {
         c.path = [[0,6],[0,44],[32,44],[32,9]].map(point);
@@ -327,7 +329,7 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
         fan(12,33,18,16,110); fan(11,49,20,15,-125); fan(9,66,19,14,120);
         c.obstacles.forEach((gust, i) => Object.assign(gust, { flip: 6, flipPhase: i * 2 }));
         spin(0,17,7,1); bumper(10.5,83,{axis:'z',range:2.6,speed:1.5});
-        lateBoost(22,0,4);
+        lateBoost(22,[1],20,2);
         for(const [x,z] of [[18,37],[3,53],[16,71]]) o('wall',x,z,2,3,2.5);
         break;
       case 'door-festival': {
@@ -357,7 +359,7 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
         c.platforms = c.platforms.filter(t => !(t.x===36 && t.z===50));
         p(36,50,12,8,0,{type:'moving',axis:'x',range:8,speed:.8});
         o('pendulum',0,19,3,3,2.3,{range:6,speed:1.4}); o('pendulum',15,26,3,3,2.3,{axis:'z',range:6,speed:1.2}); o('pendulum',24,41,3.5,3.5,2.4,{range:6,speed:1.1});
-        bridge(c.path[3], c.path[4], 2.6, { openAt: 20, color: '#d9c98f' }); lateBoost(20,0,2);
+        bridge(c.path[3], c.path[4], 2.6, { openAt: 20, color: '#d9c98f' });
         break;
       case 'blink-trail':
         c.path=[[0,6],[0,24],[24,24],[24,48],[0,48]].map(point);
@@ -369,7 +371,7 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
         o('slider',22,18,8,1,1.3,{y:3,axis:'x',range:5}); spin(42,25,9,.85,7.3); spin(20,38,8,-.8,9.7);
         for (const [i, lane, period, phase] of [[1,2.6,3.6,0],[1,-2.6,3.6,1.8],[3,2.6,3.4,.6],[3,-2.6,3.4,2.3],[6,2.6,3.8,1],[6,-2.6,3.8,2.9]]) roller(c.path[i + 1], c.path[i], lane, period, phase);
         bumper(0,18,{axis:'x',range:3,speed:1.4});
-        lateBoost(24,0,2,4);
+        lateBoost(24,[5]);
         break;
       case 'pinball-park': {
         const yard = p(13,32,52,60);
@@ -388,7 +390,7 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
         c.path.push(finish);
         spin(0,25,9); o('gate',30,14,10,1,3,{range:5,speed:1.2}); fan(52,30,10,17,-105); spin(40,52,9,-1.1,5.3);
         bumper(15,32,{axis:'z',range:3.2,speed:1.3}); bumper(52,14,{axis:'x',range:3.2,speed:1.4,y:2.4}); bumper(52,43,{axis:'x',range:3.2,speed:-1.4,y:3.8});
-        lateBoost(28,1,4);
+        lateBoost(28,[1,3],24,3);
         p(23,44.5,10,5,7,{rotation:Math.PI,rise:2,run:5});
         const landing = p(23,41,10,2,8);
         c.crownBridge = p(23,32.5,4.6,15,8,{type:'crown-bridge',color:'#668b79',fallY:1.5});

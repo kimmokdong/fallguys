@@ -7,7 +7,7 @@ import { WebSocketServer, WebSocket } from 'ws';
 import { MAPS, createCourse, createRacer, stepPlayers } from './public/world.js';
 import { mutatorPhysics, pickMutator, allowedMutators, ballotOptions, ballotWinner } from './public/mutators.js';
 import { CHARACTERS, COLORS, EMOTES, TEAMS } from './public/catalog.js';
-import { roundResults, hasNextRound, startingSlots, eliminationQuota, assignTeams, smallestTeam } from './public/match.js';
+import { roundResults, hasNextRound, canVote, startingSlots, eliminationQuota, assignTeams, smallestTeam } from './public/match.js';
 import { addRoundScores, seriesTeamStandings, eliminationTeamStandings, roundAwards, trackWorstRanks } from './public/results.js';
 import { StateEncoder } from './public/network.js';
 import { serveAsset, SECURITY_HEADERS } from './http-assets.js';
@@ -32,14 +32,14 @@ export const DEFAULT_LIMITS = Object.freeze({
   actionBurst: 20,
   idleRoomMs: 60 * 60_000,
 });
-// 한도를 넘겨도 버리지 않고 반영하되 방 전체 방송만 모아서 보내는 대기실 상태 요청입니다.
-const COALESCED = new Set(['choosing', 'ready', 'customize', 'settings', 'view']);
+// 한도를 넘겨도 마지막 선택을 반영하고 방 전체 방송만 모아서 보냅니다.
+const COALESCED = new Set(['choosing', 'ready', 'customize', 'settings', 'view', 'vote']);
 // 퇴장과 방장의 경기 진행 요청은 경기 단계에 따라 스스로 제한되므로 요청 한도에서 뺍니다.
 const UNMETERED = new Set(['leave', 'kick', 'start', 'next', 'lobby']);
 const ANNOUNCE_DELAY_MS = 250;
-// 감정표현은 한 사람이 1초에 한 번, 방 전체에는 0.25초마다 모아서 보냅니다. 30명이 함께 눌러도 메시지가 폭증하지 않습니다.
+// 감정표현은 한 사람이 1초에 한 번, 응원과 득표 현황은 각각 0.25초마다 모아서 보냅니다.
 const EMOTE_COOLDOWN_MS = 1_000;
-const EMOTE_BATCH_MS = 250;
+const AUDIENCE_BATCH_MS = 250;
 
 // 서버 한 대(2 vCPU Lightsail)를 캠프 페인트와 나눠 쓰므로 두 게임의 방 만들기 허가를 이 서버 한 곳에서 판단합니다.
 // 부하는 젤리 인원 단위로 셉니다. 페인트 1명은 물감 도색·압축 전송 때문에 젤리 peerWeight(2)명분입니다.
@@ -274,15 +274,21 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
       sendState(p.socket, snapshot, full, legacy);
     }
   }
+  function clearAudienceUpdates(room) {
+    clearTimeout(room.ballotTimer); room.ballotTimer = null;
+    clearTimeout(room.emoteTimer); room.emoteTimer = null; room.emotes = [];
+  }
   function resetMatch(room) {
+    clearAudienceUpdates(room);
     Object.assign(room, {
       mapId: null, startsAt: null, endsAt: null, resultsAt: null, results: [], course: null, round: 0, scores: [], playedMaps: [],
       roundPlayers: [], eliminationHistory: [], standings: [], matchOver: false, winnerId: null, tieBreak: false, rule: null, quota: null, isFinal: false, mutator: null, lastMutator: null,
-      mutatorVoted: false, ballot: null, awards: [], emotes: [],
+      mutatorVoted: false, ballot: null, awards: [],
     });
   }
   function closeRoom(room, message) {
     rooms.delete(room.code);
+    clearAudienceUpdates(room);
     clearTimeout(room.announceTimer);
     for (const player of room.players.values()) {
       clearTimeout(player.disconnectTimer);
@@ -296,7 +302,7 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
   function removePlayer(room, player) {
     clearTimeout(player.disconnectTimer);
     player.withdrawn = true; player.eliminated = true;
-    if (player.racer && !player.racer.finished) { player.racer.eliminated = true; player.racer.eliminatedAt = Math.max(0, (Date.now() - room.startsAt) / 1000); }
+    if (player.racer && !player.racer.finished) { player.racer.eliminated = true; player.racer.eliminatedAt ??= Math.max(0, (Date.now() - room.startsAt) / 1000); }
     const result = room.results.find((row) => row.id === player.id);
     if (result) result.connected = false;
     else if (player.racer && (room.phase === 'countdown' || room.phase === 'playing')) {
@@ -307,7 +313,7 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
     room.players.delete(player.id);
     if (room.ballot) delete room.ballot.votes[player.netId];
     if (player.socket) { player.socket.player = null; player.socket.room = null; }
-    if (!room.players.size) { rooms.delete(room.code); clearTimeout(room.announceTimer); return; }
+    if (!room.players.size) { closeRoom(room); return; }
     if (room.hostId === player.id) {
       room.hostId = ([...room.players.values()].find((p) => p.socket) || room.players.values().next().value).id;
     }
@@ -374,18 +380,22 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
     room.awards = roundAwards(room.roundPlayers, room.results);
     if (room.matchOver) room.ballot = null;
     room.phase = 'results'; room.resultsAt = Date.now(); room.activeAt = room.resultsAt;
+    if (room.ballot) for (const p of room.players.values()) {
+      if (!canVote(room, p)) delete room.ballot.votes[p.netId];
+    }
     broadcastState(room, Date.now(), true); announce(room);
   }
 
   function startRound(room, now) {
+    clearAudienceUpdates(room);
     const knockout = room.settings.matchMode === 'elimination';
     const participants = [...room.players.values()].filter((p) => !knockout || !p.eliminated);
     // 직전 판의 탈락자 투표입니다. 표를 받은 규칙이 있으면 그 규칙을 쓸 수 있는 맵에서만 고릅니다.
-    const votes = room.ballot ? [...room.players.values()].filter((p) => p.eliminated).map((p) => room.ballot.votes[p.netId]) : [];
+    const votes = room.ballot ? [...room.players.values()].filter((p) => canVote(room, p)).map((p) => room.ballot.votes[p.netId]) : [];
     let voted = room.ballot ? ballotWinner(room.ballot.options, votes) : null;
     room.isFinal = knockout && participants.length <= 5;
-    // 탈락전과 누적 점수전은 레이스와 생존을 번갈아 진행합니다.
-    const alternating = room.round % 2 === 0 ? 'survival' : 'race';
+    // 첫 맵이 생존 전용일 수도 있으므로 직전 판에서 실제로 진행한 규칙을 기준으로 바꿉니다.
+    const alternating = room.rule === 'race' ? 'survival' : 'race';
     room.rule = knockout ? (room.tieBreak ? 'race' : room.isFinal ? (Math.random() < .5 ? 'race' : 'survival') : alternating) : room.settings.matchMode === 'series' ? alternating : room.settings.roundRule;
     let maps = MAPS.filter((m) => m.rules.includes(room.rule) && (!room.isFinal || m.final));
     const selected = MAPS.find((m) => m.id === room.settings.mapId);
@@ -594,21 +604,29 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
     } },
     vote: { run({ socket, room, player, message }) {
       const { ballot } = room;
-      if (!ballot || !(player.eliminated || player.racer?.eliminated) || !ballot.options.includes(message.option)) { error(socket, '지금은 투표할 수 없어요. 탈락한 뒤 화면에 보이는 후보에서 골라 주세요.'); return; }
+      if (!ballot || message.startsAt !== room.startsAt) return;
+      if (!canVote(room, player) || !ballot.options.includes(message.option)) { error(socket, '지금은 투표할 수 없어요. 탈락한 뒤 화면에 보이는 후보에서 골라 주세요.'); return; }
       if (ballot.votes[player.netId] === message.option) return;
       ballot.votes[player.netId] = message.option;
-      broadcast(room, { type: 'ballot', ballot });
+      if (room.ballotTimer) return;
+      room.ballotTimer = setTimeout(() => {
+        room.ballotTimer = null;
+        if (rooms.get(room.code) === room && room.ballot === ballot) broadcast(room, { type: 'ballot', startsAt: room.startsAt, ballot });
+      }, AUDIENCE_BATCH_MS);
+      room.ballotTimer.unref();
     } },
     emote: { run({ room, player, message, now }) {
       if (room.phase === 'lobby' || !Number.isInteger(message.emote) || !EMOTES[message.emote]) return;
+      if (message.startsAt !== undefined && message.startsAt !== room.startsAt) return;
       if (now - (player.emoteAt ?? -Infinity) < EMOTE_COOLDOWN_MS) return;
       player.emoteAt = now;
       room.emotes.push([player.netId, message.emote]);
       if (room.emotes.length > 1) return;
-      setTimeout(() => {
-        const list = room.emotes; room.emotes = [];
+      room.emoteTimer = setTimeout(() => {
+        const list = room.emotes; room.emotes = []; room.emoteTimer = null;
         if (list.length && rooms.get(room.code) === room) broadcast(room, { type: 'emotes', list });
-      }, EMOTE_BATCH_MS).unref();
+      }, AUDIENCE_BATCH_MS);
+      room.emoteTimer.unref();
     } },
     shuffleTeams: { host: true, run({ socket, room }) {
       if (room.phase !== 'lobby') { error(socket, '팀 섞기는 대기실에서만 가능합니다.'); return; }
@@ -649,7 +667,7 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
     try { message = JSON.parse(raw.toString()); } catch { error(socket, '메시지 형식이 올바르지 않습니다.'); return; }
     if (isBinary || !message || typeof message !== 'object' || Array.isArray(message)) { error(socket, '메시지 형식이 올바르지 않습니다.'); return; }
     if (message.type === 'input') { handleInput(socket, message, now); return; }
-    // 대기실 상태 요청은 한도를 넘어도 반영하고 방송만 모읍니다. 나머지(방 만들기·입장 등)는 거절합니다.
+    // 대기실 상태와 투표 등은 한도를 넘어도 반영하고 방송만 모읍니다. 나머지(방 만들기·입장 등)는 거절합니다.
     const allowed = UNMETERED.has(message.type) || allowAction(socket, now);
     if (!allowed && !COALESCED.has(message.type)) { error(socket, '요청이 너무 잦아요. 잠시 후 다시 시도해 주세요.'); return; }
     if (message.type === 'create' || message.type === 'join') {
@@ -777,6 +795,7 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
     clearInterval(ticker);
     clearInterval(heartbeat);
     for (const room of rooms.values()) {
+      clearAudienceUpdates(room);
       for (const player of room.players.values()) {
         clearTimeout(player.disconnectTimer);
         if (player.socket) { player.socket.room = null; player.socket.player = null; }

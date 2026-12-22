@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import {
   createCourse, MAPS, SIGNALS, fanGust, obstaclePose, platformTiming, platformPose, supportAt, conveyorVelocity,
   beltReversal, BELT_COOLDOWN, floodLevel, jellyBallState, ballInYard, turnDoorState, DOOR_LOCKOUT,
-  sprinklerReach, SPRINKLER_LEAD, crownBridgeState, raftState, logWavePose, logWaveTilt,
+  sprinklerReach, SPRINKLER_LEAD, raftState, logWavePose, logWaveTilt,
 } from './world.js';
 import { CHARACTERS, COLORS, TEAMS } from './catalog.js';
 import { AutoGraphics, GRAPHICS_LEVELS, renderPixelRatio } from './graphics.js';
@@ -925,20 +925,21 @@ export class GameScene {
         group.add(group.userData.raft.rails);
       }
       if (platform.type === 'crown-bridge') {
+        const side = platform.turn ?? 1, lampX = platform.x + side * 3.2, stairsX = platform.x - side * 5.5;
         this.mesh(this.content, 'cylinder', CAMP.wood, [platform.x, 1.65, platform.z], [.92, 11.35, .92]);
         const arrow = this.mesh(this.content, 'arrow', '#99e373', [platform.x, platform.y+.08, 40.95], [1.6,1,1.6]);
         arrow.rotation.y = Math.PI;
-        this.box(this.content, CAMP.edge, [26.2,8.45,41.2], [.18,.9,.18]);
-        const lamp = this.mesh(this.content, 'sphere', '#614933', [26.2,9.05,41.2], [.4,.4,.4]);
+        this.box(this.content, CAMP.edge, [lampX,8.45,41.2], [.18,.9,.18]);
+        const lamp = this.mesh(this.content, 'sphere', '#614933', [lampX,9.05,41.2], [.4,.4,.4]);
         const warning = this.label('곧 회전!', '#a24e28', '#fff1cf', 3.7);
-        warning.position.set(26.2,9.9,41.2); warning.visible = false; this.content.add(warning);
+        warning.position.set(lampX,9.9,41.2); warning.visible = false; this.content.add(warning);
         group.userData.crownBridge = {
           arrow, lamp, warning, open: arrow.material, off: lamp.material,
           on: this.material('#ff942f', {emissive:'#ff7b21',emissiveIntensity:.85}),
         };
         const stairs = this.label('바깥 계단', INK, WHITE, 3.7);
-        stairs.position.set(17.5,7.5,49.2); this.content.add(stairs);
-        this.mesh(this.content, 'arrow', GOLD, [17.5,6.08,49.2], [1.7,1,1.7]).rotation.y = -Math.PI / 2;
+        stairs.position.set(stairsX,7.5,49.2); this.content.add(stairs);
+        this.mesh(this.content, 'arrow', GOLD, [stairsX,6.08,49.2], [1.7,1,1.7]).rotation.y = -side * Math.PI / 2;
       }
       if(platform.type==='signal') {
         const mark=signalMarks[platform.signalGroup].clone(); mark.position.set(0,.6,0); group.add(mark);
@@ -1013,7 +1014,7 @@ export class GameScene {
         const guide = new THREE.Group(); group.add(guide);
         const line = this.mesh(guide, 'box', '#9be8e3', [w/2,.074,0], [w,.025,.1]);
         const arrow = this.mesh(guide, 'arrow', '#9be8e3', [w*.6,.09,0], [.72,1,.72]);
-        arrow.rotation.y = Math.PI;
+        arrow.rotation.y = obstacle.speed > 0 ? Math.PI : 0;
         const drops = Array.from({length: 3}, () => this.sphere(group, '#9bddf6', [0,.3,0], [.16,.08,.09]));
         for (const mesh of [water, line, arrow, ...drops]) mesh.castShadow = false;
         group.userData.sprinkler = { water, guide, line, arrow, drops };
@@ -1371,7 +1372,7 @@ export class GameScene {
           mesh.visible = length > .5; mesh.scale.y = Math.max(.01, length);
           mesh.position[along] = base[along] + face * length / 2;
         }
-        if (group.userData.swirl) group.userData.swirl.rotation.y = -t * (1.2 + data.force / 60) * Math.sign(data.force || 1);
+        if (group.userData.swirl) group.userData.swirl.rotation.y = t * (1.2 + data.force / 60) * Math.sign(data.swirl ?? data.force);
         if (group.userData.blades) group.userData.blades.rotation.z = t * 12;
         const gust = data.type === 'fan' ? fanGust(data, serverTime).sign : 1;
         if (group.userData.machine) {
@@ -1494,7 +1495,7 @@ export class GameScene {
         const extrapolate = !target.finished && !target.eliminated && !target.bumpTime ? Math.min(age,.16) : 0;
         let bridgeX = 0, bridgeZ = 0;
         if (player.bridge && extrapolate) {
-          const turn = crownBridgeState((target.sampleTime ?? this.stateTime) + extrapolate).rotation - player.bridge.rotation;
+          const turn = platformPose(player.bridge, (target.sampleTime ?? this.stateTime) + extrapolate).rotation - player.bridge.rotation;
           const dx = target.x - player.bridge.x, dz = target.z - player.bridge.z;
           bridgeX = dx * (Math.cos(turn) - 1) + dz * Math.sin(turn);
           bridgeZ = dz * (Math.cos(turn) - 1) - dx * Math.sin(turn);

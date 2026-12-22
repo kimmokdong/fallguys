@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { MAPS } from '../public/world.js';
+import { startingSlots } from '../public/match.js';
 import { CHARACTERS, COLORS } from '../public/catalog.js';
 import { setup, client, roomWhere, ofType, prepareRoom, barrier, waitFor } from './helpers.js';
 
@@ -445,7 +446,62 @@ test('한 틱 안에서 눌렀다 뗀 점프도 한 번 실행하고 계속 누�
   assert.equal(player.racer.y, 0);
 });
 
-test('서버의 다음 레이스는 누적 하위권·직전 최하위 통과자를 앞줄에 배치한다',async t=>{
+async function survivalRoom(t, matchMode, count, teams = 0) {
+  const app = await setup(t), host = await client(app.url);
+  host.send({ type: 'create', name: '생존 출발' });
+  const { code } = await host.wait(ofType('welcome')), guests = [];
+  for (let i = 1; i < count; i++) {
+    const guest = await client(app.url);
+    guest.send({ type: 'join', code, name: '친구' + i }); await guest.wait(ofType('welcome')); guests.push(guest);
+  }
+  host.send({ type: 'settings', matchMode, mapId: 'log-lake', teams });
+  await host.wait(roomWhere(r => r.settings.mapId === 'log-lake'));
+  await prepareRoom(guests, host, count);
+  return { host, guests, room: app.rooms.get(code) };
+}
+
+for (const mode of ['series', 'elimination']) {
+  const name = mode === 'series' ? '점수전' : '탈락전';
+  test(`${name} 생존 판에서 이미 떨어진 시각과 순위를 보존하고 생존자의 퇴장만 새로 기록한다`, async t => {
+    t.mock.method(Math, 'random', () => 0);
+    const { host, guests, room: active } = await survivalRoom(t, mode, 4, mode === 'series' ? 2 : 0);
+    host.send({ type: 'start' });
+    await host.wait(roomWhere(r => r.phase === 'playing'));
+    const [, first, second, live] = active.roundPlayers;
+    Object.assign(first.racer, { eliminated: true, eliminatedAt: 0 });
+    Object.assign(second.racer, { eliminated: true, eliminatedAt: .001 });
+    await host.wait(roomWhere(r => r.phase === 'playing' && r.results.length === 2));
+    guests[0].send({ type: 'leave' }); await guests[0].wait(ofType('left'));
+    guests[2].send({ type: 'leave' }); await guests[2].wait(ofType('left'));
+    const { room } = await host.wait(roomWhere(r => r.phase === 'results'));
+    assert.equal(first.racer.eliminatedAt, 0);
+    assert.ok(live.racer.eliminatedAt > second.racer.eliminatedAt);
+    assert.deepEqual(room.results.slice(1).map(r => r.id), [live.id, second.id, first.id]);
+    if (mode === 'series') {
+      assert.equal(room.scores.find(r => r.id === first.id).score, 1);
+      assert.deepEqual(room.teamStandings.map(r => [r.team, r.score]), [[second.team, 7], [first.team, 5]]);
+    } else {
+      assert.equal(room.standings.find(r => r.id === first.id).rank, 4);
+    }
+  });
+
+  test(`${name} 첫 맵이 생존 전용이면 생존 → 레이스 → 생존 순서로 진행한다`, async t => {
+    const { host, room } = await survivalRoom(t, mode, 10);
+    for (const [i, rule] of ['survival', 'race', 'survival'].entries()) {
+      host.send({ type: i ? 'next' : 'start' });
+      const { room: opened } = await host.wait(roomWhere(r => r.phase === 'playing' && r.round === i + 1));
+      assert.equal(opened.isFinal, false);
+      assert.equal(opened.rule, rule);
+      assert.equal(room.course.rule, rule);
+      if (i === 1) room.roundPlayers.slice(0, 6).forEach((p, j) => Object.assign(p.racer, { finished: true, finishTime: 10 + j }));
+      room.endsAt = Date.now() - 1;
+      await host.wait(roomWhere(r => r.phase === 'results' && r.round === i + 1));
+    }
+  });
+}
+
+test('서버의 다음 레이스는 누적 하위권을 앞줄에 배치하고 공동 생존자는 추첨한다',async t=>{
+ t.mock.method(Math,'random',()=>0);
  for(const mode of ['series','elimination']) {
   const app=await setup(t),host=await client(app.url);
   host.send({type:'create',name:'출발 배치 검증'});const welcome=await host.wait(ofType('welcome'));
@@ -458,14 +514,25 @@ test('서버의 다음 레이스는 누적 하위권·직전 최하위 통과자
   const room=app.rooms.get(welcome.code),original=[...room.players.values()];
   assert.equal(new Set(original.map(p=>p.racer.spawnX+':'+p.racer.spawnZ)).size,total);
   original.slice(0,7).forEach((p,i)=>Object.assign(p.racer,{finished:true,finishTime:10+i}));
-  await host.wait(roomWhere(r=>r.phase==='results'&&r.round===1));
-  // 짝수 라운드는 생존이므로 순위 기준을 검증하기 위해 다음 레이스 라운드로 진행합니다.
-  room.round=2;
-  host.send({type:'next'});const nextRound=3;
-  await host.wait(roomWhere(r=>r.phase==='playing'&&r.round===nextRound));
+  const first=(await host.wait(roomWhere(r=>r.phase==='results'&&r.round===1))).room;
+  if(mode==='elimination') {
+   const slots=startingSlots(original.slice(0,7),{mode,rule:'race',round:2,results:first.results});
+   assert.equal(slots.get(original[6].id),6,'순위가 다르면 최하위 통과자가 앞줄');
+  }
+  host.send({type:'next'});
+  await host.wait(roomWhere(r=>r.phase==='playing'&&r.round===2));
+  assert.equal(room.rule,'survival');
+  room.endsAt=Date.now()-1;
+  const second=(await host.wait(roomWhere(r=>r.phase==='results'&&r.round===2))).room;
+  assert.equal(second.results.length,7);
+  assert.ok(second.results.every(r=>r.qualified&&r.rank===1));
+  host.send({type:'next'});
+  await host.wait(roomWhere(r=>r.phase==='playing'&&r.round===3));
   assert.equal(room.rule,'race');
-  assert.equal(original[6].racer.spawnZ,4.1,'7명 중 하위 1명이 가장 앞줄');
-  original.slice(0,6).forEach(p=>assert.equal(p.racer.spawnZ,2));
+  // 난수가 0이면 공동 1위 일곱 명을 섞은 뒤 두 번째 참가자가 맨 앞입니다.
+  const front=mode==='series'?original[6]:original[1];
+  assert.equal(front.racer.spawnZ,4.1,'누적 최하위 또는 공동 생존자 중 추첨된 1명이 가장 앞줄');
+  original.slice(0,7).filter(p=>p!==front).forEach(p=>assert.equal(p.racer.spawnZ,2));
   assert.deepEqual(room.roundPlayers.map(p=>p.id),original.slice(0,7).map(p=>p.id),'경기 명단 순서는 보존');
   if(mode==='elimination')original.slice(7).forEach(p=>assert.equal(p.racer,null));
  }

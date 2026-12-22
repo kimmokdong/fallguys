@@ -128,7 +128,7 @@ const CROWN_CYCLE = CROWN_SIDE_AT + CROWN_SIDE_LINK + CROWN_WARNING + CROWN_TURN
 const RAFT_WARNING = .75, RAFT_SINK = .12, RAFT_MAX_SPEED = .18, RAFT_RISE = .22;
 export const RAFT_MAX_DEPTH = .95;
 
-export function crownBridgeState(timeSeconds) {
+export function crownBridgeState(timeSeconds, turn = 1) {
   const time = Math.max(0, Math.fround(timeSeconds)) % CROWN_CYCLE;
   const toSummit = time < CROWN_SIDE_AT;
   const phase = toSummit ? time : time - CROWN_SIDE_AT;
@@ -137,7 +137,7 @@ export function crownBridgeState(timeSeconds) {
   const q = turning ? (phase - turnAt) / CROWN_TURN : 0;
   const shake = warning ? (phase - CROWN_LINK) / CROWN_WARNING : 0;
   const offset = Math.PI / 2 * q * q * (3 - 2 * q) + .025 * Math.sin(Math.PI * shake) * Math.sin(6 * Math.PI * shake);
-  return { rotation: toSummit ? 0 - offset : offset - Math.PI / 2, toSummit, warning, turning, remaining: Math.max(0, turnAt - phase) };
+  return { rotation: turn * (toSummit ? 0 - offset : offset - Math.PI / 2), toSummit, warning, turning, remaining: Math.max(0, turnAt - phase) };
 }
 
 export function raftState(raft, collapsed = {}) {
@@ -164,7 +164,7 @@ export function fanGust(fan, time) {
 
 export function platformPose(platform, timeSeconds, state = {}, course = {}) {
   if (platform.type === 'float') return { ...platform, y: floatHeight(platform, timeSeconds, course, state[platform.id] ?? 0) };
-  if (platform.type === 'crown-bridge') return { ...platform, ...crownBridgeState(timeSeconds) };
+  if (platform.type === 'crown-bridge') return { ...platform, ...crownBridgeState(timeSeconds, platform.turn) };
   if(platform.type==='seesaw') return {...platform,rise:platform.w*Math.tan(state[platform.id]||0),run:platform.w};
   if (platform.type === 'rotating') {
     const { angle, speed } = turntableSpin(platform, timeSeconds);
@@ -393,8 +393,9 @@ export function stepPlayer(player, input = {}, course, timeSeconds, delta, settl
       player.x += after.x - before.x; player.y += after.y - before.y; player.z += after.z - before.z;
     }
     if (platform?.type === 'rotating' || platform?.type === 'crown-bridge') {
-      const angle = platform.type === 'rotating' ? platform.speed * dt :
-        crownBridgeState(timeSeconds).rotation - crownBridgeState(timeSeconds - dt).rotation;
+      // 가속 구간과 회전 다리에서는 화면과 같은 두 시각의 각도 차만큼 옮깁니다.
+      const angle = platform.type === 'rotating' && !platform.rampAt ? platform.speed * dt :
+        platformPose(platform, timeSeconds).rotation - platformPose(platform, timeSeconds - dt).rotation;
       const cos = Math.cos(angle), sin = Math.sin(angle);
       const dx = player.x - platform.x, dz = player.z - platform.z;
       player.x = platform.x + dx * cos + dz * sin;
@@ -407,7 +408,7 @@ export function stepPlayer(player, input = {}, course, timeSeconds, delta, settl
   if (player.grounded) player.supportId = floor.id;
   player.coyoteTime = player.grounded ? P.coyoteTime : Math.max(0, (player.coyoteTime || 0) - dt);
   player.jumpBuffer = jump ? P.jumpBuffer : Math.max(0, (player.jumpBuffer || 0) - dt);
-  const ice = player.grounded && (floor.type === 'ice' || P.iceEverywhere);
+  const ice = player.grounded && (floor.type === 'ice' || floor.ice || P.iceEverywhere);
   const sliding=course.sliding && (ice || !player.grounded);
   player.surface = player.grounded ? ({ ice: 1, conveyor: 2, rotating: 3, trampoline: 4, boost: 5, mud: 6 }[floor.type] || (ice ? 1 : 0)) : 0;
   const mud = player.grounded && floor.type === 'mud';

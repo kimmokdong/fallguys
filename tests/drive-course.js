@@ -1,7 +1,8 @@
 import { createCourse,createRacer,stepPlayers,platformPose,platformActive,supportAt,conveyorVelocity,beltReversal,turnDoorState,DOOR_LOCKOUT,crownBridgeState } from '../public/world.js';
 
-export function driveCourse(id, { keepFans = false, keepObstacles = false, doorRoute = 'left', crownRoute = 'stairs', startAt = 0, fromLastFlag = false, seed = 0 } = {}) {
+export function driveCourse(id, { keepFans = false, keepObstacles = false, doorRoute = 'left', crownRoute = 'stairs', startAt = 0, fromLastFlag = false, seed = 0, latePaths = true } = {}) {
   const c=createCourse(id,'race',seed);
+  if (!latePaths) c.platforms=c.platforms.filter(t=>!t.openAt);
   if (!keepObstacles) c.obstacles=keepFans?c.obstacles.filter(o=>o.type==='fan'):[];
   const p=Object.assign(createRacer(0,30,c.spawnY||0),{x:0,z:6});
   let points=c.waypoints||c.path.slice(1);
@@ -49,7 +50,7 @@ export function driveCourse(id, { keepFans = false, keepObstacles = false, doorR
       else {x=0;z=0;}
     }
     if (takeBridge && goal === points.length - 1 && !committed) {
-      const link = crownBridgeState(time);
+      const link = crownBridgeState(time, c.crownBridge.turn);
       if (link.toSummit && link.remaining >= 2) committed = true;
       else { x = z = 0; jump = false; waitFrames++; }
     }

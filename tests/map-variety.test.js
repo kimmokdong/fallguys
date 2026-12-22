@@ -1,7 +1,7 @@
 // 판마다 다른 배치 · 드문 맵 장치 · 생존 후반 강화 · 늦게 열리는 길
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAPS, createCourse, createRacer, fanGust, obstaclePose, platformPose, platformTiming, stepPlayers, supportAt } from '../public/world.js';
+import { MAPS, PHYSICS, createCourse, createRacer, fanGust, obstaclePose, platformPose, platformTiming, stepPlayers, supportAt } from '../public/world.js';
 import { mirrorCourse } from '../public/courses.js';
 import { driveCourse } from './drive-course.js';
 
@@ -39,6 +39,37 @@ test('어떤 시드에서도 모든 레이스 맵을 완주할 수 있다', () =
   for (const map of races.filter(m => m.id !== 'snow-jumps')) for (const seed of seeds) assert.equal(driveCourse(map.id, { seed }).finished, true, map.id + ' ' + seed);
 });
 
+test('시드별 완주: 장애물과 늦게 열리는 길을 모두 유지한다', () => {
+  // 내리막 점프는 전용 운전자를 씁니다. 나머지 세 맵은 기존 직선 주행이
+  // 로켓 가속 뒤의 이동 벽, 탑의 경사로 이동 벽, 시소 중심의 이동 벽에서 각각 막힙니다.
+  const blocked = ['snow-jumps', 'rocket-road', 'sky-tower', 'seesaw-trail'];
+  for (const map of races.filter(m => !blocked.includes(m.id))) {
+    const starts = createCourse(map.id).platforms.some(t => t.openAt) ? [0, 30] : [0];
+    for (const seed of seeds) for (const startAt of starts) {
+      const result = driveCourse(map.id, { seed, startAt, keepObstacles: true });
+      assert.ok(result.finished, JSON.stringify({ seed, startAt, result }));
+    }
+  }
+});
+
+test('왕관 다리: 시드로 시각을 바꾸지 않고 경고부터 두 번의 회전까지 탑승자와 함께 뒤집는다', () => {
+  const plain = createCourse('chaos-crown'), mirror = createCourse('chaos-crown', 'race', 1);
+  assert.ok(mirror.mirrored);
+  const rider = bridge => Object.assign(createRacer(), { x: bridge.x, y: bridge.y, z: bridge.z + 5, supportId: bridge.id });
+  const a = rider(plain.crownBridge), b = rider(mirror.crownBridge);
+  for (let frame = 1; frame <= 8 * 30; frame++) {
+    const time = 5 + frame / 30;
+    const left = platformPose(plain.crownBridge, time), right = platformPose(mirror.crownBridge, time);
+    assert.ok(Math.abs(left.rotation + right.rotation) < 1e-9);
+    assert.deepEqual([left.warning, left.turning], [right.warning, right.turning]);
+    stepPlayers([a], [{}], plain, time, 1 / 30);
+    stepPlayers([b], [{}], mirror, time, 1 / 30);
+    assert.ok(a.grounded && b.grounded && a.supportId === left.id && b.supportId === right.id);
+    assert.ok(Math.hypot(a.x + b.x, a.z - b.z) < 1e-9);
+    if (time === 8) assert.ok(Math.abs(b.x - right.x - 5) < 1e-9);
+  }
+});
+
 test('진짜 발판 찾기: 진짜 길은 판마다 바뀌고 이어져 있으며 가짜와 겹치지 않는다', () => {
   const layouts = new Set();
   for (let i = 1; i <= 30; i++) {
@@ -61,8 +92,10 @@ test('역전 부스터와 다리는 선두가 지나간 뒤 열리고, 뒤처진
       assert.notEqual(supportAt(course, pad.x, pad.z, at - 1, pad.y + 2)?.id, pad.id);
     }
     const before = driveCourse(map.id), after = driveCourse(map.id, { startAt: at + 1 });
+    const closed = driveCourse(map.id, { startAt: at + 1, latePaths: false });
     assert.ok(after.finished && after.falls === 0, map.id);
-    assert.ok(Number(after.time) <= Number(before.time), `${map.id} ${before.time} → ${after.time}`);
+    assert.ok(Number(after.time) < Number(before.time), `${map.id} ${before.time} → ${after.time}`);
+    assert.ok(closed.finished && Number(after.time) < Number(closed.time), `${map.id} 같은 시각 출발 ${closed.time} → ${after.time}`);
   }
 });
 
@@ -80,6 +113,22 @@ test('빙글빙글 시티 생존: 원판이 30초부터 1.5배까지 끊김 없�
   const disc = createCourse('spin-city', 'survival').platforms[0], at = time => platformPose(disc, time);
   assert.equal(at(29).speed, 1.1); assert.ok(Math.abs(at(36).speed - 1.65) < 1e-9); assert.ok(Math.abs(at(50).speed - 1.65) < 1e-9);
   for (let time = 28; time < 40; time += .05) assert.ok(Math.abs((at(time + .001).rotation - at(time).rotation) / .001 - at(time).speed) < .01, String(time));
+});
+
+test('생존 원판: 가속 전후와 반전판에서도 실제 탑승자가 표시 각도만큼 돈다', () => {
+  const dt = 1 / 90;
+  for (const seed of [0, 1]) {
+    const course = createCourse('spin-city', 'survival', seed), disc = course.platforms[0];
+    assert.equal(Math.sign(disc.speed), seed ? -1 : 1);
+    for (const time of [29, 30 + dt / 2, 33, 36, 37]) {
+      // 회전봉 밖에서 한 물리 단계만 재면 원심력은 반지름에만 영향을 줍니다.
+      const p = Object.assign(createRacer(), { x: disc.x, y: disc.y, z: disc.z + 12.5, supportId: disc.id });
+      stepPlayers([p], [{}], course, time, dt);
+      assert.ok(p.grounded && p.supportId === disc.id && !p.hitCooldown);
+      const turn = platformPose(disc, time).rotation - platformPose(disc, time - dt).rotation;
+      assert.ok(Math.abs(Math.atan2(p.x - disc.x, p.z - disc.z) - turn) < 1e-9, seed + ' ' + time);
+    }
+  }
 });
 
 test('바람 골짜기: 바람은 6초마다 방향이 바뀌고 바뀌기 전에 알린다', () => {
@@ -112,5 +161,25 @@ test('금 간 얼음은 밟은 칸만 잠시 뒤 깨지고 옆 칸으로 돌아�
   for (let i = 0; i < 10; i++) stepPlayers([player], [{}], course, 10 + i / 30, 1 / 30);
   assert.equal(platformTiming(cracks[1], 10.8, course.collapsed).active, true);
   assert.equal(platformTiming(cracks[1], 11.2, course.collapsed).active, false);
+  assert.equal(platformTiming(cracks[1], 13.91, course.collapsed).active, true);
   assert.ok([cracks[0], cracks[2]].every(tile => platformTiming(tile, 11.2, course.collapsed).active));
+});
+
+test('금 간 얼음에 진입한 뒤에도 빙판 관성과 발밑 표시를 유지한다', () => {
+  for (const seed of [0, 1]) {
+    const course = createCourse('ice-express', 'race', seed), sign = course.mirrored ? -1 : 1;
+    const p = Object.assign(createRacer(), { x: sign * 34.5, z: 12, vx: sign * 10.5, checkpoint: 2 });
+    for (let i = 1; i <= 15; i++) stepPlayers([p], [{}], course, 10 + i / 30, 1 / 30);
+    assert.equal(supportAt(course, p.x, p.z, 10.5).type, 'collapse');
+    assert.equal(p.surface, 1);
+    assert.ok(Math.abs(p.vx * sign - 10.5 * Math.exp(-PHYSICS.iceDrag * .5)) < 1e-9);
+    assert.ok(course.collapsed[p.supportId] > 10);
+  }
+  const other = createCourse('blink-trail');
+  const tile = other.platforms.find(t => t.type === 'collapse' && supportAt(other, t.x, t.z, 10)?.id === t.id);
+  const p = Object.assign(createRacer(), { x: tile.x, z: tile.z, vx: 10 });
+  stepPlayers([p], [{}], other, 10, 1 / 30);
+  assert.equal(p.supportId, tile.id);
+  assert.equal(p.surface, 0);
+  assert.ok(p.vx < 7);
 });
