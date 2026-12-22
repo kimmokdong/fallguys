@@ -78,9 +78,9 @@ test('생존전에서 남은 사람 없이 동시에 떨어지면 가장 오래 
   [[0,30],[1,20],[2,20]].forEach(([i,t])=>Object.assign(left[i].racer,{eliminated:true,eliminatedAt:t}));
   assert.deepEqual(roundResults(left,{rule:'survival',time:30}).filter(r=>r.qualified).map(r=>r.id).sort(),['1','2'],'중도 퇴장자는 제외');
 });
-test('탈락전 통과 인원은 1라운드 70% · 2라운드 60% · 이후 절반이며 매판 최소 한 명은 탈락한다',()=>{
-  assert.equal(eliminationQuota(30,1),21); assert.equal(eliminationQuota(21,2),13); assert.equal(eliminationQuota(13,3),7);
-  assert.equal(eliminationQuota(12,1),9); assert.equal(eliminationQuota(9,2),6); assert.equal(eliminationQuota(6,1),5);
+test('탈락전 통과 인원은 1라운드 80% · 2라운드 60% · 이후 절반이며 매판 최소 한 명은 탈락한다',()=>{
+  assert.equal(eliminationQuota(30,1),24); assert.equal(eliminationQuota(24,2),15); assert.equal(eliminationQuota(15,3),8); assert.equal(eliminationQuota(8,4),4);
+  assert.equal(eliminationQuota(12,1),10); assert.equal(eliminationQuota(10,2),6); assert.equal(eliminationQuota(6,1),5);
   assert.equal(eliminationQuota(2,1),1); assert.equal(eliminationQuota(1,1),1);
   for(let n=2;n<=30;n++) for(const r of [1,2,3,6]) { const q=eliminationQuota(n,r); assert.ok(q>=1 && q<n,n+'명 '+r+'R'); }
 });

@@ -44,10 +44,49 @@ export const availableMaps = (mode, rule = 'race') => MAPS.filter(m => mode !== 
 // shortcut: 발판 상태 채널을 빌려 씁니다. 장치가 늘면 전용 채널로 분리합니다.
 export const BALL_STATE_KEYS = Object.freeze({ x: 'p60000', z: 'p60001', vx: 'p60002', vz: 'p60003', returnAt: 'p60004' });
 
+// 문·고리·파도처럼 좌우 어느 쪽이든 같거나 방향이 판정에 묶인 맵, 스스로 길을 새로 만드는 맵은 뒤집지 않습니다.
+const NO_MIRROR = new Set(['door-festival', 'sumo-ring', 'log-lake', 'signal-square', 'leaf-square', 'tide-tiles', 'tiptoe-bridge']);
+const seededRandom = seed => { let state = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) >>> 0; return () => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) / 4294967296; };
+
+// 레이스 장치를 모두 같은 시간만큼 앞당깁니다. 장치끼리의 간격은 그대로라 검증한 난이도를 지킵니다.
+function shiftHazards(c, seconds) {
+  for (const o of c.obstacles) {
+    o.phase += ['crusher', 'puncher', 'maze-wall', 'roller'].includes(o.type) ? seconds : seconds * o.speed;
+    if (o.flip) o.flipPhase = (o.flipPhase || 0) + seconds;
+  }
+  for (const t of c.platforms) if (t.type === 'moving') t.phase = (t.phase || 0) + seconds * t.speed;
+}
+
+// 코스를 좌우로 뒤집습니다. 왕복·회전·미는 방향까지 함께 바꿔 거울에 비친 것과 같게 움직입니다.
+export function mirrorCourse(c) {
+  const seen = new Set(), flip = point => { if (point && !seen.has(point)) { seen.add(point); point.x = -point.x || 0; } };
+  const negate = (item, ...keys) => { for (const key of keys) if (item[key]) item[key] = -item[key]; };
+  for (const t of c.platforms) {
+    flip(t); negate(t, 'rotation', 'pushX', 'dirX');
+    if (t.type === 'rotating' || (t.type === 'conveyor' && t.axis === 'x')) negate(t, 'speed');
+    if (t.type === 'moving' && t.axis === 'x') t.phase = (t.phase || 0) + Math.PI;
+  }
+  for (const o of c.obstacles) {
+    flip(o); negate(o, 'rotation', 'dirX');
+    if (o.type === 'spinner' || o.type === 'sprinkler' || o.orbitRadius) negate(o, 'speed', 'phase');
+    else if (['bumper', 'log', 'slider', 'pendulum'].includes(o.type) && o.axis === 'x') o.phase += Math.PI;
+    if (o.type === 'sprinkler') o.phase += Math.PI; // 물줄기는 한쪽으로만 뻗으므로 반 바퀴 더 돌립니다.
+    if (o.type === 'puncher' && o.axis === 'x') negate(o, 'dir');
+    if (o.type === 'fan' && o.axis === 'x') negate(o, 'force');
+    if (o.type === 'maze-wall') o.turn = -1;
+    if (o.type === 'vortex') o.swirl = -(o.swirl ?? o.force * .4);
+  }
+  for (const point of [...c.path, ...c.checkpoints, ...(c.waypoints || []), ...(c.bridgeWaypoints || []), c.finish, c.ball?.home]) flip(point);
+  if (c.ball) c.collapsed[BALL_STATE_KEYS.x] = c.ball.home.x;
+  c.mirrored = true;
+}
+
+// 시드 0은 맵 도감과 검증에 쓰는 기본 배치입니다.
 export function createCourse(mapId, rule = 'race', seed = 0) {
   const info = MAPS.find(m => m.id === mapId) || MAPS[0];
   rule = info.rules.includes(rule) ? rule : info.rules[0];
   const c = { ...info, rule, seed, platforms: [], obstacles: [], checkpoints: [], path: [], collapsed: {} };
+  const random = seededRandom(seed);
   let platformId = 0;
   const p = (x, z, w, d, y = 0, extra = {}) => { const item = { id: 'p' + platformId++, x, z, w, d, y, type: 'normal', rotation: 0, ...extra }; c.platforms.push(item); return item; };
   const o = (type, x, z, w, d, h, extra = {}) => {
@@ -68,6 +107,18 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
   const mud = (x, z, w, d, y = 0) => p(x, z, w, d, y + .03, { type: 'mud' });
   const lift = (x, z, size, low, high, speed = .9, phase = 0) => p(x, z, size, size, (low + high) / 2, { type: 'moving', axis: 'y', range: (high - low) / 2, speed, phase });
   const point = ([x, z, y = 0]) => ({ x, z, y });
+  // a에서 b로 굴러가는 도토리·눈덩이입니다. lane은 길 가운데에서 옆으로 비킨 거리입니다.
+  const roller = (a, b, lane, period, phase = 0, extra = {}) => {
+    const dx = b.x - a.x, dz = b.z - a.z, length = Math.hypot(dx, dz), dirX = dx / length, dirZ = dz / length, flat = extra.flat ?? 5;
+    return o('roller', a.x - dirZ * lane, a.z + dirX * lane, 1.9, 1.9, 1.3, { y: a.y, dirX, dirZ, length, flat, run: length - flat * 2, rise: b.y - a.y, period, phase, speed: 0, ...extra });
+  };
+  // 뒤처진 사람을 돕는 부스터입니다. 선두가 지나간 뒤 깃발 바로 앞에 열립니다.
+  const lateBoost = (openAt, ...segments) => {
+    for (const i of segments) {
+      const a = c.path[i], b = c.path[i + 1], length = Math.hypot(b.x - a.x, b.z - a.z), dirX = (b.x - a.x) / length, dirZ = (b.z - a.z) / length;
+      p(a.x + dirX * 3.4, a.z + dirZ * 3.4, 3.2, 3.2, a.y + .05, { type: 'boost', dirX, dirZ, power: 28, openAt });
+    }
+  };
   const bridge = (a, b, width = 10, extra = {}) => {
     const dx = b.x - a.x, dz = b.z - a.z, run = Math.hypot(dx, dz) - (a.y !== b.y ? width : 0);
     return p((a.x + b.x) / 2, (a.z + b.z) / 2, width, run + .8, (a.y + b.y) / 2, { rotation: Math.atan2(dx, dz), rise: b.y - a.y, run, ...extra });
@@ -87,6 +138,8 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
       if (collapse) Object.assign(tile, { type: 'collapse', delay: 1, recover: 0 });
       if (info.id === 'log-lake') tile.type = 'log-raft';
       if (info.id === 'tide-tiles') Object.assign(tile, { type: 'disappear', period: 6, phase: (col + row) % 3 * 1.8, warmup: 5 });
+      // 후반에는 네 모서리, 이어서 바깥 줄이 완전히 사라져 가운데 아홉 칸만 남습니다.
+      if (['log-lake', 'tide-tiles'].includes(info.id) && edge === 0) tile.sinkAt = (row % 4 === 0 && col % 4 === 0) ? 30 : 40;
       if (info.id === 'storm-island') {
         if (edge === 0) Object.assign(tile, { type: 'sink', sinkAt: 18 });
         else if (row === 2 && col === 2) Object.assign(tile, { type: 'disappear', warmup: 21, period: 10, phase: 6, warningDuration: 1.5 });
@@ -98,7 +151,7 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
       }
     }
     if (info.id === 'spin-city') {
-      c.platforms = []; Object.assign(turntable(0,6,29,1.1),{fling:9});
+      c.platforms = []; Object.assign(turntable(0,6,29,1.1),{fling:9,rampAt:30,rampTo:1.5});
       spin(0, 6, 22, .85); spin(0, 6, 19, -.7, 2.1);
       bumper(0, 6, { axis: 'x', range: 8, speed: 1.35 });
     }
@@ -223,24 +276,33 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
         const [, turn1, turn2, turn3, turn4, turn5, finish] = c.path;
         c.waypoints = [turn1, turn2, turn3, point([13,47.5]), point([5.5,47.5]), turn4, turn5, point([3.5,80.8]), point([10.5,80.8]), finish];
         const shield = o('wall', -5.7, 50.3, 6.4, .42, .85, { rotation: Math.PI / 4, fence: true });
+        lateBoost(22,1,2,4);
         o('sprinkler', -4, 52, 10, 1.15, .8, { speed: Math.PI / 4, force: 16, shield });
         break;
       }
       case 'spin-city':
         route([[0,6],[0,32],[26,32],[26,6],[26,-18],[0,-18]], 12);
         spin(0,25,11); Object.assign(turntable(14,32,14,-2.3),{fling:9}); Object.assign(turntable(26,15,14,2),{fling:9}); spin(26,-10,11,-1.2); spin(8,-18,11,.7);
+        lateBoost(20,0,3,4);
         break;
       case 'cloud-hop': {
         c.path = [[0,6],[0,22],[12,34],[26,34],[26,52],[10,64],[-5,64]].map(point);
         for (let i=1;i<c.path.length;i++) { const n=c.path[i]; p(n.x,n.z,12,12); }
         p(18.5,43,7,7,0,{type:'moving',axis:'x',range:7.5,speed:1.2,phase:0});
         trampoline(26,56,7,5,{pushX:-6,pushZ:6});
+        for (let i = 1; i < c.path.length - 1; i++) bridge(c.path[i], c.path[i + 1], 3, { openAt: 20, color: '#d9c98f' });
         trampoline(0,25,4,3,{force:12,pushX:13,pushZ:9}); trampoline(26,37,4,3,{force:12,pushZ:20});
         break;
       }
       case 'ice-express':
         route([[0,6],[0,48],[28,48],[28,12],[52,12]], 15, {type:'ice'});
         log(0,33,15,'z',11); bumper(14,48,{axis:'x',range:8,speed:1.1}); log(28,31,15,'z',12,2); bumper(46,12);
+        // 금 간 얼음: 앞사람이 밟으면 잠시 뒤 깨지므로 뒷사람은 옆 칸으로 돌아갑니다.
+        c.platforms = c.platforms.filter(t => !(t.x === 40 && t.z === 12));
+        p(33.4,12,5.2,15,0,{type:'ice'}); p(43,12,4,15,0,{type:'ice'});
+        for (const z of [7,12,17]) p(38.5,z,5,5,0,{type:'collapse',delay:.9,recover:3,color:'#bfe3ea'});
+        roller(point([28,48]),point([0,48]),4.6,4.2,0,{flat:0,snow:true}); roller(point([28,48]),point([0,48]),-4.6,4.2,2.1,{flat:0,snow:true});
+        lateBoost(22,0,1,2);
         break;
       case 'neon-factory': {
         c.path = [[0,6],[0,44],[32,44],[32,9]].map(point);
@@ -261,7 +323,11 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
       }
       case 'wind-valley':
         route([[0,6],[0,24],[23,40],[-2,57],[22,75],[-1,91]],8);
+        // 바람은 6초마다 반대로 붑니다. 세 구간의 바뀌는 때를 엇갈리게 둡니다.
         fan(12,33,18,16,110); fan(11,49,20,15,-125); fan(9,66,19,14,120);
+        c.obstacles.forEach((gust, i) => Object.assign(gust, { flip: 6, flipPhase: i * 2 }));
+        spin(0,17,7,1); bumper(10.5,83,{axis:'z',range:2.6,speed:1.5});
+        lateBoost(22,0,4);
         for(const [x,z] of [[18,37],[3,53],[16,71]]) o('wall',x,z,2,3,2.5);
         break;
       case 'door-festival': {
@@ -291,6 +357,7 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
         c.platforms = c.platforms.filter(t => !(t.x===36 && t.z===50));
         p(36,50,12,8,0,{type:'moving',axis:'x',range:8,speed:.8});
         o('pendulum',0,19,3,3,2.3,{range:6,speed:1.4}); o('pendulum',15,26,3,3,2.3,{axis:'z',range:6,speed:1.2}); o('pendulum',24,41,3.5,3.5,2.4,{range:6,speed:1.1});
+        bridge(c.path[3], c.path[4], 2.6, { openAt: 20, color: '#d9c98f' }); lateBoost(20,0,2);
         break;
       case 'blink-trail':
         c.path=[[0,6],[0,24],[24,24],[24,48],[0,48]].map(point);
@@ -300,6 +367,9 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
       case 'candy-climb':
         route([[0,6],[0,30],[22,30,2],[22,8,4],[42,8,6],[42,38,8],[12,38,10],[12,14,12]],10);
         o('slider',22,18,8,1,1.3,{y:3,axis:'x',range:5}); spin(42,25,9,.85,7.3); spin(20,38,8,-.8,9.7);
+        for (const [i, lane, period, phase] of [[1,2.6,3.6,0],[1,-2.6,3.6,1.8],[3,2.6,3.4,.6],[3,-2.6,3.4,2.3],[6,2.6,3.8,1],[6,-2.6,3.8,2.9]]) roller(c.path[i + 1], c.path[i], lane, period, phase);
+        bumper(0,18,{axis:'x',range:3,speed:1.4});
+        lateBoost(24,0,2,4);
         break;
       case 'pinball-park': {
         const yard = p(13,32,52,60);
@@ -317,6 +387,8 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
         const finish = point([23,20,8]);
         c.path.push(finish);
         spin(0,25,9); o('gate',30,14,10,1,3,{range:5,speed:1.2}); fan(52,30,10,17,-105); spin(40,52,9,-1.1,5.3);
+        bumper(15,32,{axis:'z',range:3.2,speed:1.3}); bumper(52,14,{axis:'x',range:3.2,speed:1.4,y:2.4}); bumper(52,43,{axis:'x',range:3.2,speed:-1.4,y:3.8});
+        lateBoost(28,1,4);
         p(23,44.5,10,5,7,{rotation:Math.PI,rise:2,run:5});
         const landing = p(23,41,10,2,8);
         c.crownBridge = p(23,32.5,4.6,15,8,{type:'crown-bridge',color:'#668b79',fallY:1.5});
@@ -353,6 +425,20 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
         // 진짜 길은 정해져 있고 나머지는 밟는 순간 떨어지는 가짜입니다. 3초 뒤 다시 숨습니다.
         const fields=[[16.4,'0,3 1,3 1,2 1,1 2,1 3,1 3,2 4,2 4,3 4,4 5,4 6,4 6,5 7,5','0,5 6,2'],
           [66.8,'0,1 1,1 1,2 2,2 2,3 3,3 3,4 3,5 4,5 5,5 5,4 6,4 6,3 7,3','1,5 5,2']];
+        // 진짜 길은 판마다 새로 뽑습니다. 줄마다 옆으로 0~2칸 옮기고, 막다른 진짜 발판도 둘 둡니다.
+        if (seed) for (const [i, field] of fields.entries()) {
+          let cells, sideways;
+          do {
+            let col = i ? 1 + Math.floor(random() * 5) : 3; cells = ['0,' + col]; sideways = 0;
+            for (let row = 1; row < 8; row++) {
+              cells.push(row + ',' + col);
+              const goal = Math.max(0, Math.min(6, col + Math.floor(random() * 5) - 2));
+              while (col !== goal) { col += Math.sign(goal - col); sideways++; cells.push(row + ',' + col); }
+            }
+          } while (sideways < 5 || sideways > 8);
+          field[1] = cells.join(' ');
+          field[2] = [0, 6].map(row => row + ',' + Math.floor(random() * 7)).join(' ');
+        }
         const cell=(z0,[row,col],dz=0)=>({x:(col-3)*4.8,z:z0+row*4.8+dz,y:0});
         c.waypoints=[];
         for(const [i,[z0,path,decoys]] of fields.entries()) {
@@ -360,7 +446,7 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
           for(let row=0;row<8;row++) for(let col=0;col<7;col++)
             p((col-3)*4.8,z0+row*4.8,4.8,4.8,0,real.has(row+','+col)?{}:{type:'collapse',fake:true,delay:0,recover:3});
           // 자동 주행 검증용 경로: 진짜 발판 중심만 밟고 섬으로 나갑니다.
-          if(i) c.waypoints.push({x:-9.6,z:61,y:0});
+          if(i) c.waypoints.push({x:cell(z0,cells[0]).x,z:61,y:0});
           c.waypoints.push(...cells.map(k=>cell(z0,k)),cell(z0,cells.at(-1),5.5),i?{x:0,z:108.8,y:0}:{x:0,z:58.4,y:0});
         }
         p(0,58.4,34,12); p(0,108.8,34,12);
@@ -386,9 +472,20 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
     // 공통 직선 구간 없이 각 맵의 동선에서 바로 완주합니다.
     p(c.finish.x,c.finish.z,10,10,c.finish.y);
   }
+  if (seed) {
+    // 생존 맵의 장치는 시작 3초 보호와 후반 변화에 맞춰 둔 시각이라 앞당기지 않습니다.
+    if (rule === 'race') shiftHazards(c, Math.floor(random() * 200) / 10);
+    if (!NO_MIRROR.has(info.id) && random() < .5) mirrorCourse(c);
+  }
   const xs=c.platforms.map(t=>Math.abs(t.x)+Math.max(t.w,t.d)/2+(t.range||0));
   const zs=c.platforms.flatMap(t=>[t.z-Math.max(t.w,t.d)/2-(t.range||0),t.z+Math.max(t.w,t.d)/2+(t.range||0)]);
   c.bounds={x:Math.max(...xs)+20,minZ:Math.min(...zs)-20,maxZ:Math.max(...zs)+20};
+  // 화면에서 한 번씩 알리는 맵 변화입니다. [시각, 문구]
+  const openAt = c.platforms.find(t => t.openAt)?.openAt, rampAt = c.platforms.find(t => t.rampAt)?.rampAt;
+  c.events = [];
+  if (openAt) c.events.push([openAt, c.platforms.some(t => t.openAt && t.type === 'boost') ? '🚀 역전 부스터가 열렸어요!' : '🌉 구름 다리가 열렸어요!']);
+  if (rampAt) c.events.push([rampAt, '🌀 원판이 빨라져요!']);
+  if (rule === 'survival' && ['log-lake', 'tide-tiles'].includes(info.id)) c.events.push([28, '🌊 모서리가 곧 사라져요!'], [38, '🌊 바깥 줄이 곧 사라져요!']);
   c.length=Math.max(...zs); c.finishZ=c.finish?.z ?? null;
   c.tip=info.id==='sumo-ring'?info.description:c.sliding?'속도를 유지하며 5번 점프 · 떨어지면 출발점부터 다시!':info.id==='signal-square'?'무작위 색·모양으로 이동 · 대기 3초→1초 · 나머지 바닥은 열려요!':rule==='survival'?'떨어지면 탈락 · 주황색 경고를 보고 이동해요.':'번호 깃발을 순서대로 · 떨어지면 마지막 깃발에서 다시!';
   return c;

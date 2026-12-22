@@ -62,15 +62,15 @@ test('서버: 탈락자만 투표하고, 다음 판은 뽑힌 규칙을 쓸 수 
   const app = await setup(t), host = await client(app.url);
   host.send({ type: 'create', name: '투표 방장' }); const welcome = await host.wait(ofType('welcome'));
   const guests = [];
-  for (let i = 0; i < 9; i++) { const guest = await client(app.url); guest.send({ type: 'join', code: welcome.code, name: '투표' + i }); Object.assign(guest, await guest.wait(ofType('welcome'))); guests.push(guest); }
+  for (let i = 0; i < 14; i++) { const guest = await client(app.url); guest.send({ type: 'join', code: welcome.code, name: '투표' + i }); Object.assign(guest, await guest.wait(ofType('welcome'))); guests.push(guest); }
   host.send({ type: 'settings', matchMode: 'elimination', mapId: 'jelly-garden', mutators: true });
-  await host.wait(roomWhere(r => r.settings.mutators)); await prepareRoom(guests, host, 10);
+  await host.wait(roomWhere(r => r.settings.mutators)); await prepareRoom(guests, host, 15);
   host.send({ type: 'start' }); await host.wait(roomWhere(r => r.phase === 'playing'));
   const room = app.rooms.get(welcome.code);
   assert.equal(room.ballot.options.includes(room.mutator), false);
   host.send({ type: 'vote', option: room.ballot.options[0] });
   assert.match((await host.wait(ofType('error'))).message, /투표할 수 없어요/, '뛰는 사람은 투표하지 못한다');
-  guests.slice(0, 7).forEach((g, i) => Object.assign(room.players.get(g.id).racer, { finished: true, finishTime: 10 + i }));
+  guests.slice(0, 12).forEach((g, i) => Object.assign(room.players.get(g.id).racer, { finished: true, finishTime: 10 + i }));
   const ended = (await host.wait(roomWhere(r => r.phase === 'results'))).room;
   assert.equal(ended.mutatorVoted, false); assert.equal(ended.ballot.options.length, 3);
   // 빙판은 여섯 맵에서 쓸 수 없으므로 맵 고르기까지 확인할 수 있습니다.
@@ -78,10 +78,10 @@ test('서버: 탈락자만 투표하고, 다음 판은 뽑힌 규칙을 쓸 수 
   host.send({ type: 'vote', option: 'turbo' }); assert.match((await host.wait(ofType('error'))).message, /투표/, '후보가 아닌 규칙은 거절한다');
   guests[0].send({ type: 'vote', option: 'fog' }); assert.match((await guests[0].wait(ofType('error'))).message, /투표/, '통과한 사람은 투표하지 못한다');
   host.send({ type: 'vote', option: 'fog' }); host.send({ type: 'vote', option: 'ice' });
-  guests[7].send({ type: 'vote', option: 'ice' }); guests[8].send({ type: 'vote', option: 'mini' });
+  guests[12].send({ type: 'vote', option: 'ice' }); guests[13].send({ type: 'vote', option: 'mini' });
   const seen = await guests[0].wait(m => m.type === 'ballot' && Object.keys(m.ballot.votes).length === 3);
   assert.deepEqual(Object.values(seen.ballot.votes).sort(), ['ice', 'ice', 'mini'], '마지막으로 고른 표만 남는다');
-  guests[8].send({ type: 'leave' }); await guests[8].wait(ofType('left'));
+  guests[13].send({ type: 'leave' }); await guests[13].wait(ofType('left'));
   assert.equal(Object.keys(room.ballot.votes).length, 2, '나간 사람의 표는 지운다');
   host.send({ type: 'next' });
   const second = (await host.wait(roomWhere(r => r.round === 2 && r.phase !== 'results'))).room;

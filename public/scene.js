@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  createCourse, MAPS, SIGNALS, obstaclePose, platformTiming, platformPose, supportAt, conveyorVelocity,
+  createCourse, MAPS, SIGNALS, fanGust, obstaclePose, platformTiming, platformPose, supportAt, conveyorVelocity,
   beltReversal, BELT_COOLDOWN, floodLevel, jellyBallState, ballInYard, turnDoorState, DOOR_LOCKOUT,
   sprinklerReach, SPRINKLER_LEAD, crownBridgeState, raftState, logWavePose, logWaveTilt,
 } from './world.js';
@@ -997,7 +997,7 @@ export class GameScene {
         for (const x of [-1, 1]) for (const z of [-1, 1]) this.box(this.content, CAMP.wood, [platform.x + x * (platform.w / 2 + .3), platform.y + .4, platform.z + z * (platform.d / 2 + .3)], [.28, platform.range * 2 + 2.2, .28]);
       }
       this.content.add(group);
-      if (['moving', 'float', 'disappear', 'collapse', 'sink', 'conveyor','seesaw','signal','crown-bridge'].includes(platform.type)) {
+      if (['moving', 'float', 'disappear', 'collapse', 'sink', 'conveyor','seesaw','signal','crown-bridge'].includes(platform.type) || platform.openAt) {
         this.batchLocalMeshes(group, [group.userData.warningBar]);
         this.platforms.push({ data: platform, group });
       }
@@ -1065,6 +1065,15 @@ export class GameScene {
         const log = this.mesh(group,'cylinder',CAMP.wood,[0,h/2,0],[.6,Math.max(w,d),.6]);
         log.rotation.z = w>d ? Math.PI/2 : 0; log.rotation.x = w>d ? 0 : Math.PI/2;
         for(const side of [-1,1]) this.sphere(group,CAMP.trim,[w>d?side*w/2:0,h/2,w>d?0:side*d/2],[.63,.63,.63]);
+      } else if (type === 'roller') {
+        // 도토리(전망대)와 눈덩이(아이스 익스프레스)입니다. 몸통만 구르고 그림자 자리는 그대로 둡니다.
+        const ball = new THREE.Group(); ball.position.y = w / 2; group.add(ball); group.userData.roll = ball;
+        this.sphere(ball, obstacle.snow ? '#d2e5eb' : '#a9733c', [0,0,0], [w/2,w/2,w/2]);
+        if (obstacle.snow) for (const [x,y,z] of [[.5,.5,.4],[-.6,.2,.5],[.1,-.6,-.5],[-.3,.5,-.6]]) this.sphere(ball, '#8fb9c6', [x*w*.7,y*w*.7,z*w*.7], [.22,.22,.22]);
+        else {
+          this.sphere(ball, '#6d4a26', [w*.17,0,0], [w*.4,w*.53,w*.53]);
+          this.mesh(ball, 'cylinder', '#4e3419', [w*.62,0,0], [.12,.4,.12]).rotation.z = Math.PI / 2;
+        }
       } else if (type === 'cushion') {
         this.mesh(group,'cylinder','#619f7d',[0,h*.43,0],[w/2,h*.72,d/2],{roughness:.42});
         this.sphere(group,'#619f7d',[0,h*.77,0],[w/2,h*.24,d/2]);
@@ -1098,6 +1107,11 @@ export class GameScene {
         }
         this.sphere(blades, GOLD, [0, 0, 0.02], [0.13, 0.13, 0.06]);
         group.userData.blades = blades;
+        if (obstacle.flip) {
+          group.userData.machine = machine;
+          const warning = this.label('바람 방향 바뀜!', CAMP.hazard, WHITE, 5); warning.visible = false;
+          this.content.add(warning); group.userData.warning = warning;
+        }
         const wind = new THREE.Group();
         wind.position.z = windOffset;
         group.add(wind);
@@ -1359,8 +1373,15 @@ export class GameScene {
         }
         if (group.userData.swirl) group.userData.swirl.rotation.y = -t * (1.2 + data.force / 60) * Math.sign(data.force || 1);
         if (group.userData.blades) group.userData.blades.rotation.z = t * 12;
+        const gust = data.type === 'fan' ? fanGust(data, serverTime).sign : 1;
+        if (group.userData.machine) {
+          // 바람이 바뀌면 선풍기도 반대편으로 옮겨 어느 쪽에서 부는지 보이게 합니다.
+          const { machine } = group.userData, side = Math.sign(data.force) * gust;
+          machine.position.x = -side * (data.w / 2 + 1.4); machine.rotation.y = side * Math.PI / 2;
+        }
+        if (group.userData.roll) group.userData.roll.rotation.x = pose.along / (data.w / 2);
         if (group.userData.wind) group.userData.wind.children.forEach((streak, i) => {
-          const along = ((t * Math.sign(data.force) * 4 + i * 1.73) % 1 + 1) % 1 - 0.5;
+          const along = ((t * Math.sign(data.force) * gust * 4 + i * 1.73) % 1 + 1) % 1 - 0.5;
           streak.position.x = data.axis === 'x' ? along * data.w : ((i % 3) - 1) * data.w * 0.27;
           streak.position.z = data.axis === 'x' ? ((i % 3) - 1) * data.d * 0.27 : along * data.d;
         });
@@ -1447,6 +1468,17 @@ export class GameScene {
             group.userData.warningBar.scale.x = (data.w - 1) * Math.max(0.01, Math.min(1, timing.remaining / (data.warningDuration ?? 1)));
             group.userData.warningBar.visible = timing.warning;
           }
+        }
+        if (data.openAt || (data.sinkAt && data.type === 'log-raft')) {
+          const timing = platformTiming(data, serverTime);
+          group.visible = timing.active;
+          const soon = data.openAt ? !timing.active && timing.remaining <= 3 : timing.warning;
+          if (soon && !group.userData.notice) {
+            const notice = this.label(data.openAt ? '곧 길이 열려요!' : '곧 가라앉아요!', data.openAt ? '#2f6f4f' : '#a24e28', '#fff1cf', data.openAt ? 4.6 : 4);
+            notice.position.set(data.x, data.y + 1.6, data.z); notice.material.depthTest = false;
+            this.content.add(notice); group.userData.notice = notice;
+          }
+          if (group.userData.notice) group.userData.notice.visible = soon;
         }
         const faded=layerFaded(this.course.id,data.y,focus?.y);
         if(!!group.userData.faded!==faded) this.fadeLayer(group,faded);

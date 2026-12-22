@@ -483,7 +483,7 @@ test('폭풍 섬: 공전 선풍기는 위치에 맞게 안쪽으로 밀고 같�
     return player;
   };
   for (const time of [3, 6, 9, 12]) {
-    const pose = obstaclePose(fan, time, course), peer = createCourse(course.id, 'survival', 29);
+    const pose = obstaclePose(fan, time, course), peer = createCourse(course.id, 'survival');
     assert.deepEqual(pose, obstaclePose(peer.obstacles[0], time, peer));
     assert.ok(Math.abs(Math.hypot(pose.x, pose.z - 6) - 20) < 1e-9);
     const { vx, vz } = sample(0, 6, time);

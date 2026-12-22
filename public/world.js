@@ -22,7 +22,7 @@ export const PHYSICS = Object.freeze({
 export const physicsOf = course => course?.physics || PHYSICS;
 const STABLE = Object.freeze({ active: true, remaining: Infinity, warning: false });
 const SLIDING = new Set(['bumper', 'log', 'slider']);
-const ROUND_HAZARDS = new Set(['bumper', 'pendulum', 'cushion']);
+const ROUND_HAZARDS = new Set(['bumper', 'pendulum', 'cushion', 'roller']);
 
 export function signalState(timeSeconds, seed = 0) {
   let time=Math.max(0,timeSeconds-6),cycle=0,wait=3,random=seed>>>0,group=random%4;
@@ -34,7 +34,17 @@ export function signalState(timeSeconds, seed = 0) {
   return { group, remaining:Math.max(0,wait-time)+Math.max(0,6-timeSeconds), open:timeSeconds>=6 && time>=wait && time<wait+2 };
 }
 
+// openAt은 늦게 열리는 발판, sinkAt은 후반에 사라지는 발판입니다. 발판이 원래 하던 움직임과 함께 적용합니다.
 export function platformTiming(platform, timeSeconds, collapsed = {}, seed = 0) {
+  if (platform.openAt > timeSeconds) return { active: false, remaining: platform.openAt - timeSeconds, warning: false };
+  const timing = cycleTiming(platform, timeSeconds, collapsed, seed);
+  if (platform.sinkAt === undefined || platform.type === 'sink') return timing;
+  const remaining = platform.sinkAt - timeSeconds;
+  if (remaining <= 0) return { active: false, remaining, warning: false };
+  return timing.active && remaining < Math.min(2, timing.remaining) ? { active: true, remaining, warning: true } : timing;
+}
+
+function cycleTiming(platform, timeSeconds, collapsed, seed) {
   if(platform.type==='signal') {
     const signal=signalState(timeSeconds,seed),safe=platform.signalGroup===signal.group;
     return {active:safe || !signal.open,remaining:signal.remaining,warning:!safe && timeSeconds>=6 && signal.remaining>0 && signal.remaining<=1};
@@ -139,11 +149,27 @@ function floatHeight(platform, time, course, depth) {
   return Math.max(platform.y, floodLevel(course, Math.fround(time)) + platform.clearance - depth);
 }
 
+// 후반에 빨라지는 원판입니다. rampAt부터 6초에 걸쳐 rampTo배가 되며 회전 각도는 끊기지 않습니다.
+function turntableSpin({ speed, rampAt = Infinity, rampTo = 1 }, time) {
+  const since = Math.max(0, time - rampAt), easing = Math.min(since, 6), gain = (rampTo - 1) * speed;
+  return { angle: time * speed + gain * (easing * easing / 12 + Math.max(0, since - 6)), speed: speed + gain * easing / 6 };
+}
+
+// flip초마다 방향이 바뀌는 바람입니다. 바뀌기 1.2초 전에 알립니다.
+export function fanGust(fan, time) {
+  if (!fan.flip) return { sign: 1, warning: false };
+  const at = time + (fan.flipPhase || 0);
+  return { sign: Math.floor(at / fan.flip) % 2 ? -1 : 1, warning: at % fan.flip >= fan.flip - 1.2 };
+}
+
 export function platformPose(platform, timeSeconds, state = {}, course = {}) {
   if (platform.type === 'float') return { ...platform, y: floatHeight(platform, timeSeconds, course, state[platform.id] ?? 0) };
   if (platform.type === 'crown-bridge') return { ...platform, ...crownBridgeState(timeSeconds) };
   if(platform.type==='seesaw') return {...platform,rise:platform.w*Math.tan(state[platform.id]||0),run:platform.w};
-  if (platform.type === 'rotating') return { ...platform, rotation: (platform.rotation || 0) + timeSeconds * platform.speed };
+  if (platform.type === 'rotating') {
+    const { angle, speed } = turntableSpin(platform, timeSeconds);
+    return { ...platform, rotation: (platform.rotation || 0) + angle, speed };
+  }
   if (platform.type !== 'moving') return platform;
   const pose = { ...platform };
   pose[platform.axis] += Math.sin(timeSeconds * platform.speed + (platform.phase || 0)) * platform.range;
@@ -264,7 +290,7 @@ export function obstaclePose(obstacle, timeSeconds, course) {
   if (obstacle.type === 'turn-door') return { x, y, z, active: true, ...turnDoorState(obstacle, timeSeconds, course?.collapsed) };
   if(obstacle.type==='maze-wall') {
     const time=timeSeconds+obstacle.phase,phase=time%obstacle.period,q=clamp((phase-obstacle.period+2)/2,0,1);
-    rotation=(Math.floor(time/obstacle.period)+q*q*(3-2*q))*Math.PI/2;
+    rotation=(Math.floor(time/obstacle.period)+q*q*(3-2*q))*Math.PI/2*(obstacle.turn||1);
   }
   if (obstacle.type === 'gate') y += (Math.sin(angle) + 1) * obstacle.range / 2;
   if (obstacle.type === 'pendulum') { if (obstacle.axis === 'z') z += Math.sin(angle) * obstacle.range; else x += Math.sin(angle) * obstacle.range; y += Math.abs(Math.sin(angle)) * 1.8; }
@@ -274,6 +300,14 @@ export function obstaclePose(obstacle, timeSeconds, course) {
   }
   let warning = false;
   if(obstacle.type==='maze-wall') { const phase=(timeSeconds+obstacle.phase)%obstacle.period; warning=phase>=obstacle.period-3 && phase<obstacle.period-2; }
+  if (obstacle.type === 'fan') warning = fanGust(obstacle, timeSeconds).warning;
+  if (obstacle.type === 'roller') {
+    // 위에서 아래로 굴러 내려온 뒤 다시 위에서 출발합니다. 경사 구간에서는 바닥 높이를 따라갑니다.
+    const q = ((timeSeconds + obstacle.phase) % obstacle.period) / obstacle.period, along = q * obstacle.length;
+    x += obstacle.dirX * along; z += obstacle.dirZ * along;
+    y += obstacle.rise * clamp((along - obstacle.flat) / obstacle.run, 0, 1);
+    return { x, y, z, rotation: Math.atan2(obstacle.dirX, obstacle.dirZ), active: q < .96, warning, extension: 0, along };
+  }
   let extension = 0;
   if (obstacle.type === 'puncher') {
     const q = ((timeSeconds + (obstacle.phase || 0)) % obstacle.period + obstacle.period) % obstacle.period;
@@ -447,7 +481,7 @@ export function stepPlayer(player, input = {}, course, timeSeconds, delta, settl
     }
     if (obstacle.type !== 'fan') continue;
     if (player.y >= obstacle.h) continue;
-    const force = obstacle.force * (0.7 + 0.3 * Math.sin(timeSeconds * obstacle.speed + obstacle.phase));
+    const force = fanGust(obstacle, timeSeconds).sign * obstacle.force * (0.7 + 0.3 * Math.sign(obstacle.speed) * Math.sin(timeSeconds * obstacle.speed + obstacle.phase));
     if (obstacle.orbitRadius) {
       const pose = obstaclePose(obstacle, timeSeconds), dx = player.x - pose.x, dz = player.z - pose.z;
       const sin = Math.sin(pose.rotation), cos = Math.cos(pose.rotation);

@@ -401,7 +401,9 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
     const unplayed = maps.filter((m) => !room.playedMaps.includes(m.id)), pool = unplayed.length ? unplayed : maps;
     room.mapId = pool[Math.floor(Math.random() * pool.length)].id;
     if (room.isFinal) room.lastFinalMapId = room.mapId;
-    room.playedMaps.push(room.mapId); room.course = createCourse(room.mapId, room.rule);
+    room.playedMaps.push(room.mapId);
+    // 라운드 시작 시각을 시드로 씁니다. 서버와 모든 화면이 같은 배치와 같은 신호 순서를 만듭니다.
+    room.course = createCourse(room.mapId, room.rule, (now + countdownMs) >>> 0);
     // 돌발 규칙은 그 판의 코스에만 물리 값을 붙입니다. 직전 판과 같은 규칙은 피합니다.
     room.mutator = room.settings.mutators ? voted ?? pickMutator(room.mapId, room.lastMutator) : null;
     room.mutatorVoted = Boolean(voted);
@@ -411,8 +413,6 @@ export function createGameServer({ reconnectGraceMs = 20_000, countdownMs = 6_00
     room.quota = knockout ? (room.isFinal ? 1 : eliminationQuota(participants.length, room.round)) : participants.length;
     const slots = startingSlots(participants, { mode: room.settings.matchMode, rule: room.rule, round: room.round, scores: room.scores, results: room.results });
     room.phase = 'countdown'; room.startsAt = now + countdownMs; room.endsAt = room.startsAt + room.settings.duration * 1000; room.resultsAt = null; room.results = [];
-    // 이미 전송하는 라운드 시작 시각을 신호 순서의 공통 시드로 사용합니다.
-    room.course.seed = room.startsAt >>> 0;
     room.resultsSignature = ''; room.resultsKey = '[]'; room.activeAt = now; room.awards = []; room.rankedAt = 0;
     room.tieBreak = false;
     if (room.settings.characterMode === 'random' && (!knockout || room.round === 1)) assignCharacters(room);

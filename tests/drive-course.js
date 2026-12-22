@@ -1,7 +1,7 @@
 import { createCourse,createRacer,stepPlayers,platformPose,platformActive,supportAt,conveyorVelocity,beltReversal,turnDoorState,DOOR_LOCKOUT,crownBridgeState } from '../public/world.js';
 
-export function driveCourse(id, { keepFans = false, keepObstacles = false, doorRoute = 'left', crownRoute = 'stairs', startAt = 0, fromLastFlag = false } = {}) {
-  const c=createCourse(id);
+export function driveCourse(id, { keepFans = false, keepObstacles = false, doorRoute = 'left', crownRoute = 'stairs', startAt = 0, fromLastFlag = false, seed = 0 } = {}) {
+  const c=createCourse(id,'race',seed);
   if (!keepObstacles) c.obstacles=keepFans?c.obstacles.filter(o=>o.type==='fan'):[];
   const p=Object.assign(createRacer(0,30,c.spawnY||0),{x:0,z:6});
   let points=c.waypoints||c.path.slice(1);

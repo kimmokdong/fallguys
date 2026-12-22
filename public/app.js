@@ -27,7 +27,7 @@ let soundState = null, watchId = null, watchOptionsKey = '', countdownSound = 0;
 // 타격감 연출 상태. 라운드가 바뀔 때 resetJuice()로 비웁니다.
 const rankTracker = new RankTracker(), overtakeStreak = new Streak();
 const touchDevice = matchMedia('(pointer: coarse)').matches;
-let popTimer, quotaLeft = null, urgentSecond = 0, duelShown = false;
+let popTimer, quotaLeft = null, urgentSecond = 0, duelShown = false, eventsShown = new Set();
 function fxPop(text, kind = '') {
   const pop = $('#fx-pop');
   pop.textContent = text; pop.className = 'fx-pop ' + kind;
@@ -42,7 +42,7 @@ function setUrgent(on) {
   if (!on) urgentSecond = 0;
 }
 function resetJuice() {
-  rankTracker.reset(); overtakeStreak.count = 0; overtakeStreak.at = -Infinity; quotaLeft = null; duelShown = false;
+  rankTracker.reset(); overtakeStreak.count = 0; overtakeStreak.at = -Infinity; quotaLeft = null; duelShown = false; eventsShown.clear();
   setUrgent(false); clearTimeout(popTimer);
   $('#fx-pop').classList.remove('show'); $('#hit-flash').classList.remove('show');
   $('.race-ranking').classList.remove('lead'); $('#round-objective').classList.remove('urgent');
@@ -215,6 +215,7 @@ function mapGimmicks(map) {
     const course = createCourse(map.id, rule);
     for (const p of course.platforms) keys.add(p.fake ? 'fake' : p.type === 'moving' && p.axis === 'y' ? 'lift' : p.type);
     for (const o of course.obstacles) keys.add(o.type);
+    if (course.platforms.some((p) => p.openAt)) keys.add('late');
     if (course.flood) keys.add('flood');
     if (course.sliding) keys.add('snow');
     if (course.id === 'sumo-ring') keys.add('sumo');
@@ -531,7 +532,7 @@ function renderRoom(previous) {
     $('.self-card').style.setProperty('--team-color', selfTeam?.hex || 'transparent');
     $('#round-rule').value=room.settings.roundRule; $('#rule-settings').hidden=room.settings.matchMode!=='single';
     $('#map-select-label').textContent=room.settings.matchMode==='elimination'?'첫 라운드 맵':'플레이할 맵';
-    $('#mode-help').textContent=room.settings.matchMode==='elimination'?'통과 인원 1라운드 70% · 2라운드 60% · 이후 절반. 5명 이하가 되면 결승! 이후 맵은 자동으로 골라요.':room.settings.matchMode==='series'?'레이스와 생존을 번갈아 겨뤄요. 떨어져도 다음 판에는 모두 다시 뛰어요.':'레이스는 완주 순위, 생존은 버틴 시간으로 겨뤄요.';
+    $('#mode-help').textContent=room.settings.matchMode==='elimination'?'통과 인원 1라운드 80% · 2라운드 60% · 이후 절반. 5명 이하가 되면 결승! 이후 맵은 자동으로 골라요.':room.settings.matchMode==='series'?'레이스와 생존을 번갈아 겨뤄요. 떨어져도 다음 판에는 모두 다시 뛰어요.':'레이스는 완주 순위, 생존은 버틴 시간으로 겨뤄요.';
     $('#rounds-select').value = room.settings.rounds || 3;
     $('#rounds-settings').hidden = room.settings.matchMode !== 'series';
     document.querySelectorAll('#settings-form select').forEach(s => { s.disabled = !host; });
@@ -572,7 +573,7 @@ function renderRoom(previous) {
     if (room.phase === 'playing' && previous?.phase === 'countdown') sound.play('go');
     const map = MAPS.find((m) => m.id === room.mapId);
     $('#intro-map-name').textContent = map?.name || '캠프 레이스';
-    $('#intro-map-tip').textContent = map?.description || '';
+    $('#intro-map-tip').textContent = (map?.description || '') + (activeCourse?.mirrored ? ' 🔁 이번 판은 좌우가 뒤집혔어요!' : '');
     $('#game-map-name').textContent = map?.name || '레이스';
     const mutator = MUTATORS.find(item => item.id === room.mutator);
     // 룰렛이 도는 동안에는 결과를 미리 보여 주지 않습니다.
@@ -644,6 +645,13 @@ function renderRaceState() {
   }
   quotaLeft=left;
   if(room.isFinal && room.rule==='survival' && room.phase==='playing' && alive.length===2 && racers.length>2 && !duelShown) { duelShown=true; sound.play('alarm',1.2); fxPop('최후의 2인!','lead'); }
+  // 맵이 바뀌는 순간을 한 번씩 알립니다. 늦게 열리는 길은 아직 달리는 사람에게만 알립니다.
+  if(room.phase==='playing' && activeCourse && me && !me.eliminated && !me.finished) {
+    for(const [at,text] of activeCourse.events) if(latestState.time>=at && !eventsShown.has(at)) {
+      eventsShown.add(at);
+      if(latestState.time<at+1.5) { fxPop(text,'warn'); sound.play('alarm',1.1); }
+    }
+  }
   // 잠깐 유지된 순위 변화만 추월로 알립니다.
   const tracked=room.phase==='playing' && room.rule==='race' && racers.length>1 && me && !me.eliminated && !me.finished && latestState.time>2?racers.indexOf(me)+1:null;
   const change=rankTracker.update(tracked,performance.now()/1000);

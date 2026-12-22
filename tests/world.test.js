@@ -40,7 +40,7 @@ test('고정 선풍기는 강풍 때 1초에 몸 여러 개 너비를 밀지만 
   for(const map of MAPS) for(const rule of map.rules) {
     const source=createCourse(map.id,rule);
     for(const fan of source.obstacles.filter(o=>o.type==='fan' && !o.orbitRadius)) {
-      const c={...source,rule:'race',platforms:[{id:'p0',x:0,z:0,y:0,w:200,d:200}],obstacles:[{...fan,x:0,z:0,w:100,d:100}],checkpoints:[],finish:{x:90,z:90,y:0,radius:1}};
+      const c={...source,rule:'race',platforms:[{id:'p0',x:0,z:0,y:0,w:200,d:200}],obstacles:[{...fan,flipPhase:0,x:0,z:0,w:100,d:100}],checkpoints:[],finish:{x:90,z:90,y:0,radius:1}};
       const run=input=>{const p=Object.assign(createRacer(),{x:0,z:0});for(let i=0;i<90;i++)stepPlayers([p],[input],c,5+i/90,1/90);return p;};
       const idle=run({}),resist=run({[fan.axis]:-Math.sign(fan.force)}),jump=run({jump:true});
       const distance=idle[fan.axis]*Math.sign(fan.force),label=map.id+' '+fan.id;
