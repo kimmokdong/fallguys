@@ -1,7 +1,7 @@
 import { MAPS, createCourse, availableMaps, SIGNALS, signalState } from './world.js';
-import { CHARACTERS, COLORS, GIMMICKS, TEAMS } from './catalog.js';
+import { CHARACTERS, COLORS, EMOTES, GIMMICKS, TEAMS } from './catalog.js';
 import { GameScene } from './scene.js';
-import { resultOrder, revealedCount, roundPoints } from './results.js';
+import { AWARDS, resultOrder, revealedCount, roundPoints, sharedRank } from './results.js';
 import { hasNextRound, isSuccessful, placeLabel } from './match.js';
 import { GameAudio } from './audio.js';
 import { StateDecoder } from './network.js';
@@ -53,6 +53,7 @@ function runRoulette() {
   clearInterval(rouletteTimer);
   const panel = $('#mutator-roulette'), chosen = MUTATORS.findIndex(item => item.id === room?.mutator);
   panel.hidden = true; panel.classList.remove('settled');
+  panel.querySelector('small').textContent = room?.mutatorVoted ? '👻 탈락한 친구들이 뽑은 규칙' : '이번 판 돌발 규칙';
   if (chosen < 0 || room.phase !== 'countdown') return;
   const began = performance.now(), calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let shown = -1;
@@ -60,7 +61,7 @@ function runRoulette() {
     const elapsed = performance.now() - began;
     // 3초 뒤에는 출발 카운트다운에 자리를 넘깁니다.
     if (!room || room.phase !== 'countdown' || elapsed >= 3000) { clearInterval(rouletteTimer); panel.hidden = true; return; }
-    const frame = calm ? { index: chosen, settled: true } : rouletteFrame(elapsed, chosen, MUTATORS.length);
+    const frame = calm || room.mutatorVoted ? { index: chosen, settled: true } : rouletteFrame(elapsed, chosen, MUTATORS.length);
     if (frame.index !== shown) {
       shown = frame.index;
       $('#mutator-name').textContent = MUTATORS[shown].icon + ' ' + MUTATORS[shown].name;
@@ -73,6 +74,62 @@ function runRoulette() {
   };
   $('#mutator-tip').textContent = '';
   draw(); rouletteTimer = setInterval(draw, 40);
+}
+// 탈락자 투표: 관전 화면에서는 탈락한 사람에게만, 결과 화면에서는 모두에게 현황을 보여 줍니다.
+const netIdOf = id => room?.players.find(p => p.id === id)?.netId;
+const isOut = id => Boolean(room?.players.find(p => p.id === id)?.eliminated || latestState?.players.find(p => p.id === id)?.eliminated);
+function renderBallot() {
+  const ballot = room?.ballot, voter = isOut(myId), votes = Object.values(ballot?.votes || {}), mine = ballot?.votes[netIdOf(myId)];
+  for (const panel of document.querySelectorAll('.ballot')) {
+    const inResults = Boolean(panel.closest('#results-overlay'));
+    panel.hidden = !ballot || !(inResults ? room.phase === 'results' : voter);
+    if (panel.hidden) continue;
+    const key = room.startsAt + ballot.options.join();
+    // 표가 들어올 때마다 버튼을 새로 만들면 누르던 클릭이 사라지므로 숫자만 바꿉니다.
+    if (panel.dataset.key !== key) {
+      panel.dataset.key = key;
+      panel.querySelector('.ballot-options').innerHTML = ballot.options.map(id => { const item = MUTATORS.find(m => m.id === id); return '<button type="button" data-vote="'+id+'" title="'+escapeHTML(item.tip)+'"><span>'+item.icon+' '+item.name+'</span><b></b></button>'; }).join('');
+    }
+    panel.querySelector('.ballot-title').textContent = voter ? '👻 다음 판 규칙을 골라 주세요!' : '👻 탈락한 친구들이 다음 규칙을 고르는 중';
+    for (const button of panel.querySelectorAll('[data-vote]')) {
+      const count = votes.filter(vote => vote === button.dataset.vote).length;
+      button.disabled = !voter;
+      button.setAttribute('aria-pressed', String(mine === button.dataset.vote));
+      button.querySelector('b').textContent = count + '표';
+    }
+  }
+}
+document.addEventListener('click', event => { const button = event.target.closest('[data-vote]'); if (button && !button.disabled) send({ type: 'vote', option: button.dataset.vote }); });
+
+// 응원·감정표현: 달리는 친구는 머리 위에, 관전 중이거나 결과 화면이면 화면 왼쪽에 이름과 함께 떠오릅니다.
+let emoteAt = 0;
+$('#emote-bar').innerHTML = EMOTES.map((emote, i) => '<button type="button" data-emote="'+i+'" aria-label="'+emote.name+' 보내기"><span aria-hidden="true">'+emote.icon+'</span><kbd>'+(i+1)+'</kbd></button>').join('');
+function placeEmotes() {
+  const home = room?.phase === 'results' ? $('.results-footer') : $('#spectator-panel').hidden ? $('#game-screen') : $('#spectator-panel');
+  const bar = $('#emote-bar');
+  if (bar.parentElement !== home) home.insertBefore(bar, home.id === 'spectator-panel' ? null : home.querySelector(':scope > #return-lobby'));
+}
+function sendEmote(index) {
+  if (!room || room.phase === 'lobby' || performance.now() - emoteAt < 1000) return;
+  emoteAt = performance.now();
+  send({ type: 'emote', emote: index }); replay($('#emote-bar').children[index], 'sent');
+}
+$('#emote-bar').addEventListener('click', event => { const button = event.target.closest('[data-emote]'); if (!button) return; sendEmote(Number(button.dataset.emote)); if (event.detail) button.blur(); });
+function showEmotes(list) {
+  if (!room || room.phase === 'lobby') return;
+  for (const [netId, index] of list) {
+    const player = room.players.find(p => p.netId === netId), emote = EMOTES[index];
+    if (!player || !emote) continue;
+    const racer = latestState?.players.find(p => p.id === player.id);
+    if (room.phase !== 'results' && racer && !racer.eliminated && !racer.finished) { scene?.showEmote(player.id, emote.icon); continue; }
+    const layer = $('#cheer-layer');
+    // 30명이 함께 눌러도 화면을 덮지 않게 줄이되, 내가 보낸 것은 항상 보여 줍니다.
+    if (layer.childElementCount >= 14 && player.id !== myId) continue;
+    const cheer = document.createElement('span');
+    cheer.className = 'cheer'; cheer.style.left = Math.random() * 78 + '%';
+    cheer.innerHTML = '<b>' + emote.icon + '</b><small>' + escapeHTML(player.name) + '</small>';
+    layer.append(cheer); setTimeout(() => cheer.remove(), 2400);
+  }
 }
 const queuedActions = { jump: false, dive: false };
 const keys = new Set();
@@ -248,7 +305,9 @@ function onMessage(message) {
     syncView();
   } else if (message.type === 'state') {
     latestState = message; stateAt = performance.now(); scene?.updateState(message); renderRaceState();
-  } else if (message.type === 'error') {
+  } else if (message.type === 'ballot') { if (room) { room.ballot = message.ballot; renderBallot(); } }
+  else if (message.type === 'emotes') showEmotes(message.list);
+  else if (message.type === 'error') {
     toast(message.message);
     if (message.code === 'SERVER_FULL') updateServerCapacity();
     if (room?.phase === 'lobby') renderRoom(room);
@@ -403,7 +462,7 @@ function switchScreen(mode) {
   $('#nav-home').hidden = mode !== 'home';
   $('#nav-maps').textContent = mode === 'room' ? '경기 정보' : '맵 보기';
   if (mode === 'game') document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
-  if (mode !== 'game') { clearInterval(resultsTimer); resultsKey = ''; watchId = null; soundState = null; resetJuice(); clearInterval(rouletteTimer); $('#mutator-roulette').hidden = true; $('#course-intro').hidden = true; $('#spectator-panel').hidden = true; $('#game-screen').classList.remove('spectating'); }
+  if (mode !== 'game') { clearInterval(resultsTimer); resultsKey = ''; watchId = null; soundState = null; resetJuice(); clearInterval(rouletteTimer); $('#mutator-roulette').hidden = true; $('#course-intro').hidden = true; $('#spectator-panel').hidden = true; $('#game-screen').classList.remove('spectating'); $('#cheer-layer').replaceChildren(); }
   $('#home-screen').hidden = mode !== 'home';
   $('#room-screen').hidden = mode !== 'room';
   $('#game-screen').hidden = mode !== 'game';
@@ -472,7 +531,7 @@ function renderRoom(previous) {
     $('.self-card').style.setProperty('--team-color', selfTeam?.hex || 'transparent');
     $('#round-rule').value=room.settings.roundRule; $('#rule-settings').hidden=room.settings.matchMode!=='single';
     $('#map-select-label').textContent=room.settings.matchMode==='elimination'?'첫 라운드 맵':'플레이할 맵';
-    $('#mode-help').textContent=room.settings.matchMode==='elimination'?'통과 인원 1라운드 70% · 2라운드 60% · 이후 절반. 5명 이하가 되면 결승! 이후 맵은 자동으로 골라요.':room.settings.matchMode==='series'?'레이스 맵으로 매판 같은 배점이에요.':'레이스는 완주 순위, 생존은 버틴 시간으로 겨뤄요.';
+    $('#mode-help').textContent=room.settings.matchMode==='elimination'?'통과 인원 1라운드 70% · 2라운드 60% · 이후 절반. 5명 이하가 되면 결승! 이후 맵은 자동으로 골라요.':room.settings.matchMode==='series'?'레이스와 생존을 번갈아 겨뤄요. 떨어져도 다음 판에는 모두 다시 뛰어요.':'레이스는 완주 순위, 생존은 버틴 시간으로 겨뤄요.';
     $('#rounds-select').value = room.settings.rounds || 3;
     $('#rounds-settings').hidden = room.settings.matchMode !== 'series';
     document.querySelectorAll('#settings-form select').forEach(s => { s.disabled = !host; });
@@ -520,13 +579,13 @@ function renderRoom(previous) {
     $('#game-mutator').hidden = !mutator || room.phase === 'countdown'; $('#game-mutator').textContent = mutator ? mutator.icon + ' ' + mutator.name : '';
     const series = room.settings.matchMode === 'series';
     const myScore = room.scores?.find((row) => row.id === myId)?.score || 0;
-    $('#game-map-label').textContent = series ? `ROUND ${room.round} / ${room.settings.rounds} · 누적 ${myScore}점` : room.settings.matchMode==='elimination' ? (room.isFinal?'FINAL':'ROUND '+room.round)+' · '+(room.rule==='survival'?'생존':'레이스') : '단판 · '+(room.rule==='survival'?'생존':'레이스');
+    $('#game-map-label').textContent = series ? `ROUND ${room.round} / ${room.settings.rounds} · ${room.rule === 'survival' ? '생존' : '레이스'} · 누적 ${myScore}점` : room.settings.matchMode==='elimination' ? (room.isFinal?'FINAL':'ROUND '+room.round)+' · '+(room.rule==='survival'?'생존':'레이스') : '단판 · '+(room.rule==='survival'?'생존':'레이스');
     if (room.settings.teams) $('#game-map-label').textContent = series ? `ROUND ${room.round} / ${room.settings.rounds} · ${TEAMS[me?.team]?.name} ${room.teamStandings.find(t=>t.team===me?.team)?.score || 0}점` : (room.isFinal?'FINAL':'ROUND '+room.round)+' · 탈락팀전 · '+room.settings.teams+'팀';
     $('#results-overlay').hidden = room.phase !== 'results';
     $('#game-screen').classList.toggle('game-results', room.phase === 'results');
     if (room.phase === 'results') renderResults();
     else { clearInterval(resultsTimer); resultsKey = ''; }
-    renderRaceState();
+    renderRaceState(); renderBallot(); placeEmotes();
   }
 }
 
@@ -568,7 +627,7 @@ function renderRaceState() {
   const leadersHTML=racers.filter(p=>!p.eliminated).slice(0,5).map((p,i)=>'<div class="race-leader '+(p.id===myId?'me':'')+'"><span>'+(room.rule==='race'?(i+1)+'. ':'')+escapeHTML(room.players.find(r=>r.id===p.id)?.name||'젤리')+'</span><span>'+(p.finished?'✓':'')+'</span></div>').join('');
   if (leadersHTML !== lastLeadersHTML) { $('#race-leaders').innerHTML = leadersHTML; lastLeadersHTML = leadersHTML; }
   const passed=racers.filter(p=>p.finished).length;
-  $('#round-objective').textContent=room.rule==='survival'?(room.isFinal?'마지막 한 명이 우승!':'떨어지면 탈락 · '+alive.length+'명 생존'):knockout?(room.isFinal?'가장 먼저 왕관에 도착하세요!':'통과 '+passed+' / '+room.quota+'명'):'번호 깃발을 지나 결승선까지!';
+  $('#round-objective').textContent=room.rule==='survival'?(room.isFinal?'마지막 한 명이 우승!':(knockout?'떨어지면 탈락 · ':'버틸수록 점수 UP · ')+alive.length+'명 생존'):knockout?(room.isFinal?'가장 먼저 왕관에 도착하세요!':'통과 '+passed+' / '+room.quota+'명'):'번호 깃발을 지나 결승선까지!';
   $('#round-objective').style.border='';
   // 탈락전에서 통과 자리가 얼마 남지 않으면 따로 알립니다.
   let left=null;
@@ -645,14 +704,14 @@ function updateSpectator(me,racers) {
   const entering = active && $('#spectator-panel').hidden;
   $('#spectator-panel').hidden=!active; $('#game-screen').classList.toggle('spectating',active);
   if(!active) { if(room.phase==='results') scene?.followPlayer(null); return; }
-  if (entering) resetInput();
+  if (entering) { resetInput(); renderBallot(); placeEmotes(); }
   const candidates=room.players.filter(p=>p.id!==myId && racers.some(r=>r.id===p.id&&!r.finished&&!r.eliminated));
   if(!candidates.some(p=>p.id===watchId) && (eliminated||watchId!==myId)) watchId=candidates[0]?.id || null;
   const options=[...candidates,...(!eliminated?[{id:myId,name:'내 캐릭터'}]:[])];
   const key=options.map(p=>p.id+p.name).join('|');
   if(key!==watchOptionsKey) { $('#spectator-select').innerHTML=options.map(p=>'<option value="'+p.id+'">'+escapeHTML(p.name)+'</option>').join(''); watchOptionsKey=key; }
   $('#spectator-select').value=watchId||'';
-  $('#spectator-status').textContent=eliminated?'탈락 · 친구 관전 중':room.settings.matchMode==='elimination'?'통과 확정 · 친구 관전 중':'완주! '+(me?.finishTime?.toFixed(2)||'')+'초';
+  $('#spectator-status').textContent=eliminated?(room.settings.matchMode==='series'?'이번 판은 여기까지! 다음 판에 다시 뛰어요.':'탈락 · 친구 관전 중'):room.settings.matchMode==='elimination'?'통과 확정 · 친구 관전 중':'완주! '+(me?.finishTime?.toFixed(2)||'')+'초';
   $('#spectator-self').hidden=eliminated;
   $('#spectator-prev').disabled=$('#spectator-next').disabled=candidates.length<2;
   scene?.followPlayer(watchId);
@@ -700,14 +759,20 @@ function renderResults() {
       const place = placeLabel(r);
       const tied = r.rank!=null && orderedResults.filter(row=>row.rank===r.rank).length>1;
       const score = room.scores?.find((row) => row.id === r.id)?.score || 0;
-      const points = roundPoints(r, room.results.length);
+      const points = roundPoints(r, room.results.length, sharedRank(r, room.results));
       const series=room.settings.matchMode==='series', knockout=room.settings.matchMode==='elimination';
       const value=series?(r.overall?r.score:score)+'점':knockout?(r.id===room.winnerId||room.matchOver&&r.qualified?'우승':r.qualified?'통과':'탈락'):room.rule==='survival'?(r.status==='survived'?'생존':Number(r.time||0).toFixed(1)+'초'):r.status==='finished'?Number(r.time).toFixed(2)+'초':'미완주';
-      const detail=series?(r.overall?r.completed+'회 완주':'이번 판 +'+points+'점'):knockout?(r.eliminationRound?r.eliminationRound+'라운드 탈락':room.isFinal?'결승':room.round+'라운드'):room.rule==='survival'?(r.status==='survived'?'끝까지 버텼어요':'떨어져서 탈락'):'완주 기록';
+      const detail=series?(r.overall?r.completed+'회 성공':'이번 판 +'+points+'점'):knockout?(r.eliminationRound?r.eliminationRound+'라운드 탈락':room.isFinal?'결승':room.round+'라운드'):room.rule==='survival'?(r.status==='survived'?'끝까지 버텼어요':'떨어져서 탈락'):'완주 기록';
       const team = room.settings.teams && TEAMS[r.team];
       return `<article class="result-tile ${team ? 'team-card' : ''} ${r.id === myId ? 'me' : ''} ${isSuccessful(r) && r.rank === 1 ? 'winner' : isSuccessful(r) && r.rank === 2 ? 'silver' : isSuccessful(r) && r.rank === 3 ? 'bronze' : ''}" role="listitem" aria-label="결과 공개 대기" data-index="${i}" style="--jelly-color:${color.hex};${team ? `--team-color:${team.hex};` : ''}order:${orderedResults.length - i}"><div class="result-front" aria-hidden="true"><span class="tile-rank">${tied ? '공동 ' : ''}${place}</span>${r.id === myId ? '<span class="tile-me">나</span>' : ''}<div class="result-photo">${photo}</div><div class="tile-caption"><strong>${escapeHTML(r.name)}</strong><b class="result-value">${escapeHTML(value)}</b></div><small class="tile-detail">${escapeHTML(detail)}</small></div><div class="result-back" aria-hidden="true"><span>?</span><small>${tied ? '공동 ' : ''}${place}</small></div></article>`;
     }).join('');
     $('#results-list').scrollTop = 0;
+    // 상 이름만 먼저 보여 주고, 받는 사람은 순위 발표가 끝난 뒤 공개합니다.
+    const awards = room.awards || [];
+    // 넓은 화면에서는 진행 막대의 빈자리에, 휴대폰에서는 카드 목록 위에 둡니다.
+    $(matchMedia('(max-width:599px)').matches ? '.result-extras' : '.results-footer').prepend($('#award-strip'));
+    $('#award-strip').hidden = !awards.length; $('#award-strip').classList.remove('revealed');
+    $('#award-strip').innerHTML = awards.map(award => { const info = AWARDS[award.id]; return '<div class="award'+(award.playerId===myId?' me':'')+'" role="listitem"><span aria-hidden="true">'+info.icon+'</span><p><b>'+info.name+'</b><em>두근두근…</em></p></div>'; }).join('');
     queuePortraits();
     resultsTimer = setInterval(updateResultReveal, 80);
   }
@@ -745,6 +810,10 @@ function updateResultReveal() {
   $('#results-help').textContent = !done ? '두근두근, 다음 젤리는 누구일까요?' : nextRound ? `점수가 누적됐어요. 방장이 다음 라운드를 시작할 수 있어요.` : room.hostId === myId ? '다른 맵에서 한 판 더 달려볼까요?' : '방장이 대기실로 돌아가면 함께 이동해요.';
   if (done) {
     clearInterval(resultsTimer);
+    if (!$('#award-strip').classList.contains('revealed')) {
+      $('#award-strip').classList.add('revealed');
+      $('#award-strip').querySelectorAll('em').forEach((line, i) => { const award = room.awards[i]; line.innerHTML = '<strong>' + escapeHTML(award.name) + '</strong> ' + AWARDS[award.id].detail(award.value); });
+    }
     const winners = orderedResults.filter(r => r.rank===1 && isSuccessful(r) && (!r.overall || r.score>0));
     const winner = winners[0];
     $('#result-title').textContent = winners.length > 1 ? `공동 우승! ${winner.name} 님 외 ${winners.length - 1}명` : winner ? `${winner.name} 님, ${winner.overall ? '최종 ' : nextRound ? `${room.round}라운드 ` : ''}우승!` : '다시 도전할 젤리, 모두 모여!';
@@ -754,7 +823,7 @@ function updateResultReveal() {
       $('#result-subtitle').textContent=room.matchOver?'다음 경기에는 모두 다시 함께해요.':room.tieBreak?'남은 참가자끼리 레이스 결승을 다시 진행해요.':room.rule==='survival'?'제한 시간까지 생존한 참가자는 모두 통과해요.':'완주 순위로 통과자가 정해졌어요.';
       $('#results-help').textContent=nextRound?'탈락한 친구도 끝까지 관전할 수 있어요.':'방장이 대기실로 돌아가면 함께 이동해요.';
     }
-    if(room.settings.matchMode==='single' && room.rule==='survival') $('#result-title').textContent=winners.length>1?winners.length+'명, 끝까지 생존!':winner?winner.name+' 님, 생존 성공!':'모두 탈락! 다음에 다시 도전해요.';
+    if(room.settings.matchMode!=='elimination' && room.rule==='survival' && !winner?.overall) $('#result-title').textContent=winners.length>1?winners.length+'명, 끝까지 생존!':winner?winner.name+' 님, 생존 성공!':'모두 떨어졌어요! 다음에 다시 도전해요.';
     if(room.settings.teams && !nextRound) {
       const teams = (room.teamStandings || []).filter(t=>room.settings.matchMode==='series'?t.rank===1:t.winner);
       $('#result-title').textContent = teams.length ? teams.map(t=>TEAMS[t.team].name).join(' · ')+(teams.length>1?' 공동 우승!':' 우승!') : '이번 경기에는 우승 팀이 없어요';
@@ -769,6 +838,7 @@ function resetInput() { keys.clear(); queuedActions.jump = false; queuedActions.
 const controlKeys = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyE']);
 window.addEventListener('keydown', (event) => { if (room && ['countdown', 'playing'].includes(room.phase) && controlKeys.has(event.code) && !document.querySelector('dialog[open]') && !['INPUT','SELECT'].includes(event.target.tagName) && !(event.target.tagName === 'BUTTON' && event.code === 'Space') && !$('#game-screen').classList.contains('spectating')) { event.preventDefault(); keys.add(event.code); if (!event.repeat && event.code === 'Space') queuedActions.jump = true; if (!event.repeat && event.code === 'KeyE') queuedActions.dive = true; } });
 window.addEventListener('keyup', (event) => keys.delete(event.code));
+window.addEventListener('keydown', (event) => { const index = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(event.code); if (index >= 0 && !event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey && !document.querySelector('dialog[open]') && !['INPUT', 'SELECT'].includes(event.target.tagName)) sendEmote(index); });
 window.addEventListener('blur', resetInput);
 document.addEventListener('visibilitychange', () => { sound.syncMusic(); syncView(); if (document.hidden) resetInput(); else sound.unlock(); });
 setInterval(() => {

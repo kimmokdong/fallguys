@@ -3,6 +3,9 @@ export const TEAMS = [
   ['노랑 팀', '#f2cc32'], ['보라 팀', '#a15ae0'], ['주황 팀', '#f28a25'],
 ].map(([name, hex]) => ({ name, hex }));
 
+// 경기 중 응원·감정표현입니다. 서버와는 순번으로 주고받습니다.
+export const EMOTES = [['👏', '박수'], ['😂', '웃음'], ['😱', '깜짝'], ['🔥', '최고']].map(([icon, name]) => ({ icon, name }));
+
 export const CHARACTERS = [
   ['bean', '젤리', '🫘'], ['cat', '야옹', '🐱'], ['bunny', '토토', '🐰'],
   ['bear', '곰곰', '🐻'], ['fox', '여우비', '🦊'], ['panda', '판다', '🐼'],

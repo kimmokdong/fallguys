@@ -281,3 +281,51 @@ dialog{max-height:calc(100dvh - 2 * var(--screen-gap))}
 @keyframes fx-settle{0%{transform:translate(-50%,-50%) scale(1.22)}100%{transform:translate(-50%,-50%) scale(1)}}
 .game-mutator{display:inline-block;margin-top:7px;padding:3px 9px;border-radius:10px;background:#294432;color:#ffd76a;font-style:normal;font-weight:800;font-size:12px}
 .game-mutator[hidden],.mutator-roulette[hidden]{display:none}
+
+/* 탈락자 투표 · 이색 상장 · 응원: 관전 화면과 결과 화면에서 같은 모양을 씁니다. */
+.ballot[hidden],.award-strip[hidden]{display:none!important}
+.ballot{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;color:#283f31}
+.ballot .ballot-title{font-size:14px;margin:0;color:#315b40}
+.ballot-options{display:flex;gap:7px;flex:1;min-width:min(100%,300px)}
+.ballot-options button{flex:1 1 0;min-width:0;min-height:44px;padding:5px 9px;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:1px 7px;border:2px solid #315b40;border-radius:12px;background:#eee5cf;color:#283f31;font-size:13px;font-weight:800}
+.ballot-options button b{color:#526546;font-size:12px}
+.ballot-options button:not(:disabled):hover{background:#fff4d7}
+.ballot-options button:disabled{border-color:#a9b292;opacity:.85;cursor:default}
+.ballot-options button[aria-pressed=true]{background:#315b40;color:#fff4d7}.ballot-options button[aria-pressed=true] b{color:#ffd76a}
+.spectator-panel:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 12px;width:660px;padding:11px 16px;bottom:16px}
+.spectator-panel>strong{margin:0;text-align:left}.spectator-panel>div:not(.emote-bar){grid-column:1/-1}
+.spectator-panel .ballot .ballot-title{margin:0}
+.spectator-panel .ballot-options button{background:#eee5cf;color:#283f31;border:2px solid #315b40;padding:5px 9px}
+.spectator-panel .ballot-options button[aria-pressed=true]{background:#315b40;color:#fff4d7}
+.result-extras{flex:none;display:flex;flex-wrap:wrap;gap:8px 18px;margin-bottom:clamp(8px,1.6dvh,14px)}
+.result-extras:not(:has(>:not([hidden]))){display:none}
+.result-extras>*{flex:1 1 420px;min-width:0}
+.award-strip{display:flex;gap:8px}
+.award{flex:1 1 0;min-width:0;display:flex;align-items:center;gap:8px;padding:5px 11px;border:1px solid #c5a15a;border-radius:12px;background:#eee0b4;color:#283f31}
+.award>span{font-size:22px}.award p{margin:0;min-width:0;line-height:1.3}
+.award b{display:block;font-size:12px;color:#7a5522}.award em{display:block;font-style:normal;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.award.me{box-shadow:0 0 0 2px #c5a15a}.award-strip.revealed .award{animation:fx-award .5s cubic-bezier(.2,.9,.3,1)}
+@keyframes fx-award{0%{transform:scale(.9)}50%{transform:scale(1.05)}100%{transform:scale(1)}}
+.emote-bar{position:absolute;z-index:4;left:28px;bottom:27px;display:flex;gap:6px}
+.emote-bar button{position:relative;width:46px;height:46px;padding:0;border:1px solid #a9b292;border-radius:14px;background:#dfd5bbe6;font-size:23px;line-height:1;touch-action:manipulation}
+.emote-bar kbd{position:absolute;right:-3px;bottom:-4px;min-width:15px;padding:1px 3px;border-radius:5px;background:#315b40;color:#eee5cf;font-size:9px;line-height:1.3;border:0}
+.emote-bar button:hover{background:#fff4d7}.emote-bar button.sent{animation:fx-beat .32s ease-out}
+.spectator-panel>.emote-bar,.results-footer>.emote-bar{position:static;justify-content:center}
+.spectator-panel>.emote-bar{grid-column:2;grid-row:1}.spectator-panel>.emote-bar button{width:42px;height:42px;min-width:0;min-height:0;background:#eee5cf;padding:0;font-size:22px;border:1px solid #a9b292}
+.results-footer>.emote-bar{flex:none;margin-left:auto}
+.results-footer>.award-strip{flex:1 1 560px;min-width:0}.results-footer>.award-strip .award{flex:0 1 210px}
+.results-footer>.award-strip:not([hidden])~.field-help{flex:0 1 190px;font-size:13px}
+@media(min-width:600px) and (max-width:1250px){.results-footer>.award-strip:not([hidden])~.field-help{display:none}}
+/* 카드가 많으면 투표·팀 순위 줄만큼 앨범 제목을 접어 카드 높이를 지킵니다. */
+.results-overlay.crowded:has(.result-extras>.ballot:not([hidden]),.team-standings:not([hidden])) .album-heading{display:none}
+.cheer-layer{position:absolute;z-index:14;left:14px;bottom:110px;width:min(230px,42vw);height:46%;pointer-events:none}
+.game-results>#cheer-layer{display:block!important;bottom:clamp(150px,24dvh,190px)}
+.cheer{position:absolute;bottom:0;display:flex;flex-direction:column;align-items:center;max-width:90px;opacity:0;animation:fx-cheer 2.4s ease-out both}
+.cheer b{font-size:34px;line-height:1.1}.cheer small{max-width:100%;padding:1px 7px;border-radius:9px;background:#294432e6;color:#f4e8c9;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@keyframes fx-cheer{0%{opacity:0;transform:translateY(12px) scale(.6)}12%{opacity:1;transform:translateY(0) scale(1.15)}22%{transform:translateY(-14px) scale(1)}75%{opacity:1}100%{opacity:0;transform:translateY(-190px) scale(.95)}}
+@media(prefers-reduced-motion:reduce){.cheer{opacity:1}}
+@media(max-width:1050px){.emote-bar{bottom:76px}.spectating .course-map{top:160px;bottom:auto}}
+@media(pointer:coarse){.emote-bar{left:50%;bottom:30px;transform:translateX(-50%)}.emote-bar kbd{display:none}.spectator-panel>.emote-bar,.results-footer>.emote-bar{transform:none}}
+@media(pointer:coarse) and (max-width:599px){.emote-bar{left:16px;bottom:154px;transform:none}}
+@media(max-width:599px){.camp-result-body{order:1}.results-footer{order:2}.result-extras>*{flex-basis:100%}.award{flex-direction:column;gap:1px;padding:6px 4px;text-align:center}.award>span{font-size:20px}.award p{width:100%}.award em{white-space:normal;font-size:12px}.results-footer>.emote-bar{margin:0 auto}}
+@media(min-width:600px) and (max-height:700px){.award>span{font-size:18px}.award{padding:2px 9px}.ballot-options button{min-height:38px}.results-footer>.emote-bar button{width:42px;height:42px}}

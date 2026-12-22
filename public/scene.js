@@ -664,6 +664,28 @@ export class GameScene {
     }
   }
 
+  // 달리는 친구의 머리 위 감정표현입니다. 이름표처럼 거리와 관계없이 같은 크기로 보입니다.
+  showEmote(id, icon) {
+    const player = this.players.get(id);
+    if (!player) return;
+    this.emoteTextures ??= new Map();
+    if (!this.emoteTextures.has(icon)) {
+      const canvas = document.createElement('canvas'), context = canvas.getContext('2d');
+      canvas.width = canvas.height = 128;
+      context.fillStyle = '#fff4d7'; context.beginPath(); context.arc(64, 64, 60, 0, Math.PI * 2); context.fill();
+      context.font = '76px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+      context.textAlign = 'center'; context.textBaseline = 'middle'; context.fillText(icon, 64, 70);
+      const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
+      this.emoteTextures.set(icon, texture);
+    }
+    if (!player.emote) {
+      player.emote = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.emoteTextures.get(icon), transparent: true, depthWrite: false, depthTest: false }));
+      player.emote.renderOrder = 13; player.group.add(player.emote);
+    }
+    player.emote.material.map = this.emoteTextures.get(icon);
+    player.emoteUntil = performance.now() + 2200;
+  }
+
   followPlayer(id) {
     if (this.followId === id) return;
     this.followId = id; this.cameraReady = false;
@@ -1550,6 +1572,12 @@ export class GameScene {
         const height = (own || watching ? 32 : 24) * 2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)) * distance / Math.max(1, this.canvas.clientHeight);
         player.label.scale.set(height * player.label.userData.aspect / this.avatarScale, height / this.avatarScale, 1);
         player.label.visible = own || watching || distance < 52;
+        if (player.emote) {
+          const size = height * 1.9 / this.avatarScale;
+          player.emote.visible = player.label.visible && performance.now() < player.emoteUntil;
+          player.emote.scale.set(size, size, 1);
+          player.emote.position.y = player.label.position.y + height * 2.4 / this.avatarScale; // 내려다보는 각도만큼 더 띄웁니다
+        }
       }
     }
     if (this.canvas.clientWidth && this.canvas.clientHeight) this.renderer.render(this.scene, this.camera);
@@ -1564,6 +1592,7 @@ export class GameScene {
     this.clearContent();
     for (const geometry of [...Object.values(this.geometries), ...Object.values(this.lowGeometries)]) geometry.dispose();
     this.contactMaterial.dispose(); this.fxMaterial.dispose();
+    for (const texture of this.emoteTextures?.values() || []) texture.dispose();
     for (const material of this.teamMaterials) material.dispose();
     for (const material of [...this.materials.values(), ...this.fadedMaterials.values()]) material.dispose();
     this.renderer.dispose();

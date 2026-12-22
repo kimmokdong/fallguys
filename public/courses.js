@@ -38,7 +38,8 @@ export const SIGNALS = [
   { name:'파랑', symbol:'■', color:'#548aa3' }, { name:'초록', symbol:'★', color:'#668b63' },
 ];
 
-export const availableMaps = (mode, rule = 'race') => MAPS.filter(m => mode === 'elimination' || m.rules.includes(mode === 'series' ? 'race' : rule));
+// 탈락전과 누적 점수전은 레이스와 생존을 번갈아 하므로 첫 판 맵을 모두에서 고릅니다.
+export const availableMaps = (mode, rule = 'race') => MAPS.filter(m => mode !== 'single' || m.rules.includes(rule));
 
 // shortcut: 발판 상태 채널을 빌려 씁니다. 장치가 늘면 전용 채널로 분리합니다.
 export const BALL_STATE_KEYS = Object.freeze({ x: 'p60000', z: 'p60001', vx: 'p60002', vz: 'p60003', returnAt: 'p60004' });

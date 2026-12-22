@@ -23,7 +23,8 @@ test('생존은 실제 버틴 시간으로 순위를 정하고 시간까지 살�
 test('경기 형식에 맞는 맵만 선택하고 결승 종료 후에는 다음 판을 열지 않는다',()=>{
   assert.equal(availableMaps('single','race').length,19);
   assert.equal(availableMaps('single','survival').length,12);
-  assert.ok(availableMaps('series','survival').every(m=>m.rules.includes('race')));
+  assert.equal(availableMaps('series').length,29,'점수전도 생존 전용 맵까지 모두 고를 수 있다');
+  assert.equal(availableMaps('elimination').length,29);
   assert.equal(hasNextRound({settings:{matchMode:'elimination'},matchOver:true}),false);
   assert.equal(hasNextRound({settings:{matchMode:'elimination'},matchOver:false}),true);
 });

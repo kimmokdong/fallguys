@@ -299,7 +299,7 @@ export function createRacer(index = 0, total = 30, spawnY = 0) {
   const row = Math.floor(slot / 6), inRow = Math.min(6, count - row * 6);
   const x = (slot % 6 - (inRow - 1) / 2) * 2.4;
   const z = 2 + row * 2.1;
-  return { x, y: spawnY, z, vx: 0, vy: 0, vz: 0, yaw: 0, grounded: true, touched: false, checkpoint: -1, progress: 0, finished: false, eliminated: false, fallCount: 0, spawnX: x, spawnZ: z, jumpHeld: false, diveHeld: false, diveCooldown: 0, hitCooldown: 0, bounceCooldown: 0, bumpTime: 0, ghostTime: 0, coyoteTime: 0, jumpBuffer: 0, jumpCount: 0, landCount: 0, supportId: null, surface: 0, springControl: 0, springCount: 0 };
+  return { x, y: spawnY, z, vx: 0, vy: 0, vz: 0, yaw: 0, grounded: true, touched: false, checkpoint: -1, progress: 0, finished: false, eliminated: false, fallCount: 0, hits: 0, spawnX: x, spawnZ: z, jumpHeld: false, diveHeld: false, diveCooldown: 0, hitCooldown: 0, bounceCooldown: 0, bumpTime: 0, ghostTime: 0, coyoteTime: 0, jumpBuffer: 0, jumpCount: 0, landCount: 0, supportId: null, surface: 0, springControl: 0, springCount: 0 };
 }
 
 export function supportAt(course, x, z, timeSeconds, ceiling = Infinity) {
@@ -785,7 +785,7 @@ export function stepPlayers(players, inputs, course, timeSeconds, delta) {
           if(!sheltered) for(const [attacker,target,sign] of [[a,b,1],[b,a,-1]]) {
             const speed=Math.hypot(attacker.vx,attacker.vz)||1,x=attacker.vx/speed,z=attacker.vz/speed;
             if(attacker.diveTime>0 && !attacker.diveHits.has(target) && (x*nx+z*nz)*sign>.5) {
-              attacker.diveHits.add(target); target.vx+=x*P.diveKnockback; target.vz+=z*P.diveKnockback;
+              attacker.diveHits.add(target); attacker.hits++; target.vx+=x*P.diveKnockback; target.vz+=z*P.diveKnockback;
               target.vy=Math.max(target.vy,3); target.grounded=false; target.bumpTime=.3;
             }
           }

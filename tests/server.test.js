@@ -41,7 +41,7 @@ test('12인 탈락전: 1라운드 70% 통과, 탈락한 방장 재접속·관전
 test('생존 결승 시간 동률은 레이스 재결승, 전원 미완주는 우승자 없음, 맵 호환 검증',async t=>{
   const app=await setup(t),host=await client(app.url); host.send({type:'create',name:'결승'}); const w=await host.wait(ofType('welcome'));
   const guest=await client(app.url); guest.send({type:'join',code:w.code,name:'친구'}); await guest.wait(ofType('welcome'));
-  host.send({type:'settings',matchMode:'series',mapId:'leaf-square'}); assert.match((await host.wait(ofType('error'))).message,/사용할 수 없는/);
+  host.send({type:'settings',matchMode:'single',roundRule:'race',mapId:'leaf-square'}); assert.match((await host.wait(ofType('error'))).message,/사용할 수 없는/);
   host.send({type:'settings',mapId:'log-lake',duration:60}); await host.wait(roomWhere(r=>r.settings.mapId==='log-lake')); await prepareRoom([guest],host,2);
   host.send({type:'start'}); await host.wait(roomWhere(r=>r.phase==='playing'));
   const room=app.rooms.get(w.code); room.endsAt=Date.now()-1;
@@ -295,13 +295,17 @@ test('3판 누적 점수전: 라운드 전환 권한, 맵 중복 방지, 점수 
     else assert.notEqual(active.mapId, 'jelly-garden', '선택 맵은 첫 판만 사용한다');
     assert.equal(active.course.seed, active.startsAt >>> 0);
     assert.equal(active.endsAt - active.startsAt, 60_000, '누적 점수전의 매 라운드도 1분이다.');
+    assert.equal(active.rule, round === 2 ? 'survival' : 'race', '레이스와 생존을 번갈아 한다');
     const finisher = active.players.get(round === 1 ? welcome.id : joined.id);
-    Object.assign(finisher.racer, { ...active.course.finish, checkpoint:active.course.checkpoints.length-1, vy: 0 });
-    await host.wait(roomWhere((r) => r.round === round && r.results.some((row) => row.status === 'finished')));
-    active.endsAt = Date.now() - 1;
+    if (round === 2) Object.assign(active.players.get(welcome.id).racer, { eliminated: true, eliminatedAt: 10 });
+    else {
+      Object.assign(finisher.racer, { ...active.course.finish, checkpoint:active.course.checkpoints.length-1, vy: 0 });
+      await host.wait(roomWhere((r) => r.round === round && r.results.some((row) => row.status === 'finished')));
+      active.endsAt = Date.now() - 1;
+    }
     const result = await host.wait(roomWhere((r) => r.phase === 'results' && r.round === round));
     assert.ok(Number.isFinite(result.room.resultsAt));
-    assert.equal(result.room.scores.find((r) => r.id === welcome.id).score, 3);
+    assert.equal(result.room.scores.find((r) => r.id === welcome.id).score, round === 1 ? 3 : 4, '생존에서 진 사람도 순위 점수를 받는다');
     assert.equal(result.room.scores.find((r) => r.id === joined.id).score, (round - 1) * 3);
     guest.send({ type: 'next' }); assert.match((await guest.wait(ofType('error'))).message, /방장/);
     if (round < 3) host.send({ type: 'next' });
@@ -455,9 +459,9 @@ test('서버의 다음 레이스는 누적 하위권·직전 최하위 통과자
   assert.equal(new Set(original.map(p=>p.racer.spawnX+':'+p.racer.spawnZ)).size,total);
   original.slice(0,7).forEach((p,i)=>Object.assign(p.racer,{finished:true,finishTime:10+i}));
   await host.wait(roomWhere(r=>r.phase==='results'&&r.round===1));
-  // 탈락전의 순위 기준을 검증하기 위해 다음 레이스 라운드로 진행합니다.
-  if(mode==='elimination')room.round=2;
-  host.send({type:'next'});const nextRound=mode==='series'?2:3;
+  // 짝수 라운드는 생존이므로 순위 기준을 검증하기 위해 다음 레이스 라운드로 진행합니다.
+  room.round=2;
+  host.send({type:'next'});const nextRound=3;
   await host.wait(roomWhere(r=>r.phase==='playing'&&r.round===nextRound));
   assert.equal(room.rule,'race');
   assert.equal(original[6].racer.spawnZ,4.1,'7명 중 하위 1명이 가장 앞줄');

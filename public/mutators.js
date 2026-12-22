@@ -42,6 +42,19 @@ export function pickMutator(mapId, previous = null, random = Math.random) {
   return pool.length ? pool[Math.min(pool.length - 1, Math.floor(random() * pool.length))].id : null;
 }
 
+// 탈락자 투표: 이번 판 규칙을 뺀 세 가지를 다음 판 후보로 냅니다.
+export function ballotOptions(current = null, random = Math.random) {
+  const pool = MUTATORS.map(item => item.id).filter(id => id !== current);
+  return Array.from({ length: 3 }, () => pool.splice(Math.min(pool.length - 1, Math.floor(random() * pool.length)), 1)[0]);
+}
+
+// 표가 가장 많은 규칙을 고릅니다. 동점이면 그중에서 추첨하고, 표가 없으면 null입니다.
+export function ballotWinner(options, votes, random = Math.random) {
+  const counts = options.map(id => votes.filter(vote => vote === id).length), most = Math.max(...counts);
+  const tied = most ? options.filter((_, i) => counts[i] === most) : [];
+  return tied.length ? tied[Math.min(tied.length - 1, Math.floor(random() * tied.length))] : null;
+}
+
 // 룰렛 화면: 점점 느려지다가 뽑힌 규칙에서 멈춥니다. 같은 시각이면 모든 참가자가 같은 칸을 봅니다.
 export function rouletteFrame(elapsedMs, chosenIndex, count, { duration = 2200, steps = 18 } = {}) {
   const progress = Math.max(0, Math.min(1, elapsedMs / duration));
