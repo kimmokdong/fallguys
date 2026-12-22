@@ -336,7 +336,7 @@ Render 배포 후 공개 파일이 로컬 구현과 일치하는 것을 확인�
 - AWS 배포 기준은 `fa03efe5034902a8cc7ba79f8ed0d880326c2189`입니다. 2026-10-22에 게임 컨테이너만 교체했습니다. 로컬·패키지·서버 테스트가 각각 97개 통과했습니다. 패키지 sha256은 `b3ff2c76c915f09356cc01c00e9d61cee8774dd7d8f72c07c1583fe557b95f4e`이고, CloudShell에 올린 패키지와 배포 스크립트의 해시가 로컬과 같았습니다.
 - 교체 전·직전 접속 0개를 확인했습니다. 교체 후 `/healthz`는 `{"ok":true,"rooms":0,"connections":0}`, 캠프 젤리·캠프 페인트·도서·AI 사이트 모두 HTTP 200, `ACCESS_RESTORED`와 22번 포트 원복(`lightsail-connect`만)을 확인했습니다. 공개 서버의 index·app·scene·world·courses·network 6개 파일이 커밋과 일치하고, 운영 첫 화면의 3D 캐릭터를 확인했습니다. 백업은 `/opt/camp-jelly/backups/pre-fa03efe-20261022T045450.tar.gz`, 복구 이미지는 `camp-jelly-game:rollback-20261022T045450`입니다.
 
-## AWS 운영 (최신 게임 배포: 2026-10-27)
+## AWS 운영 (최신 게임 배포: 2026-12-22, `3357a3f`)
 
 접속 주소: https://camp-jelly.43-200-53-244.nip.io/
 
@@ -354,6 +354,15 @@ Caddy 인증서는 Docker 볼륨에 보존되며 서비스는 재부팅 후 자�
 2026-09-29 배포에서는 캠프 젤리의 HSTS를 추가했으며 다른 사이트 경로를 유지했습니다. 당시 백업 이름은 `backups/pre-b68c817.tar.gz`, `backups/Caddyfile.gateway-pre-b68c817`, `camp-jelly-game:pre-b68c817`입니다.
 
 ### 검증
+
+#### 2026-12-22 배포 검증 (3357a3f, 관전 투표·상장, 움직이는 맵)
+
+- 기능 브랜치 `feat/dynamic-map-devices`의 `3357a3f`를 `deploy/pack.sh`로 묶었습니다(패키지 sha256 `ef7701a3…c1d37a37`). 패키지 안 `npm test`와 서버 안 새 game 이미지의 `npm test`가 각각 **249개 통과, 실패 0개**였습니다. CloudShell에 올린 패키지·배포 스크립트 해시가 로컬과 같았습니다.
+- 방 1개·9명이 접속 중이라 기다렸다가, 방이 모두 닫히고 홈 화면만 열어 둔 4명이 남았을 때 사용자 확인 후 `--force`로 교체했습니다. 이번부터 배포 스크립트는 `--force`여도 열린 방이 있으면 멈춥니다. 교체 직전에도 방 0개를 확인했습니다.
+- `JELLY_HTTP=200`, `PAINT_HTTP=200`, `DEPLOYED=3357a3f`, `ACCESS_RESTORED`(SSH 규칙 `lightsail-connect`·`lightsail-connect-ipv6`만 유지), `EXIT=0`을 확인했습니다. 공유 프록시는 재시작하지 않았습니다. 배포 후 `book`·`nature`·`iceman`은 200, `book-preview`는 `book`으로 302였습니다. `ai` 주소의 TLS 연결 실패는 2026-12-04 기록과 같습니다.
+- 운영의 `public` JS·CSS·HTML 17개가 패키지와 바이트 단위로 같습니다(이미지에서 빼는 검토용 시안 10개는 404). 공개 화면에서 첫 화면·3D 캐릭터를 확인했습니다. 운영에서 실제 경기는 열어 보지 않았습니다.
+- 로컬 `compose.yaml`의 커밋 안 된 `mem_limit: 768m`은 넣지 않았습니다. 운영은 512MiB 그대로입니다.
+- 백업은 `/opt/camp-jelly/backups/pre-3357a3f-20261222T040839.tar.gz`, 복구 이미지는 `camp-jelly-game:rollback-20261222T040839`입니다.
 
 #### 2026-12-10 배포 검증 (93a7edd, iceman 접속자를 장부에 더하기)
 

@@ -57,6 +57,8 @@ cd "$LIVE"
 # /healthz는 방 수만 알려 주므로, game 컨테이너의 3000번 포트 ESTABLISHED 연결 수를 직접 셉니다(Caddy의 WebSocket 중계 연결 포함).
 check_connections() {
   docker exec -e FORCE="$FORCE" "$(docker compose ps -q game)" node -e 'const fs=require("fs");let n=0,ok=0;for(const f of ["/proc/net/tcp","/proc/net/tcp6"]){let t="";try{t=fs.readFileSync(f,"utf8");ok=1}catch{continue}for(const l of t.trim().split("\n").slice(1)){const c=l.trim().split(/\s+/);if(c[1].endsWith(":0BB8")&&c[3]==="01")n++}}console.log(JSON.stringify({established3000:n,ok}));if(!ok)process.exit(9);if(n>0&&process.env.FORCE!=="1")process.exit(8)'
+  # --force는 홈 화면만 열어 둔 접속을 넘어가는 용도입니다. 열린 방이 있으면 --force여도 멈춥니다.
+  curl -fsS https://camp-jelly.43-200-53-244.nip.io/healthz | grep -q '"rooms":0,' || { echo '열린 방이 있거나 상태를 확인하지 못해 중단합니다.' >&2; return 8; }
 }
 check_connections
 mkdir "$STAGE"
