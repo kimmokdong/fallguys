@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {
-  createCourse, MAPS, SIGNALS, fanGust, obstaclePose, platformTiming, platformPose, supportAt, conveyorVelocity,
+  createCourse, MAPS, SIGNALS, fanGust, obstaclePose, platformTiming, platformPose, platformTurn, overHole, supportAt, conveyorVelocity,
   beltReversal, BELT_COOLDOWN, floodLevel, jellyBallState, ballInYard, turnDoorState, DOOR_LOCKOUT,
   sprinklerReach, SPRINKLER_LEAD, raftState, logWavePose, logWaveTilt,
 } from './world.js';
@@ -859,15 +859,35 @@ export class GameScene {
         return;
       }
       if (platform.type === 'rotating') {
-        this.mesh(group, 'cylinder', CAMP.wood, [0,-.35,0], [platform.w/2,.7,platform.d/2]);
-        this.mesh(group, 'cylinder', '#427e74', [0,.015,0], [platform.w/2-.15,.05,platform.d/2-.15]);
-        this.ring(group, GOLD, [0,.07,0], [platform.w/2-.4,platform.d/2-.4,.8], true);
+        let center = group;
+        if (platform.hole) {
+          // 안쪽 벽까지 뚫린 고리에 덮개를 얹습니다. 개방 뒤에는 중심 장식도 함께 사라집니다.
+          const outer = platform.w / 2, inner = platform.hole.radius;
+          const shape = new THREE.Shape(), hole = new THREE.Path();
+          shape.absarc(0, 0, outer, 0, Math.PI * 2, false);
+          hole.absarc(0, 0, inner, 0, Math.PI * 2, true);
+          shape.holes.push(hole);
+          this.geometries.discBase ??= new THREE.ExtrudeGeometry(shape, { depth: .7, bevelEnabled: false, curveSegments: 48 }).rotateX(Math.PI / 2);
+          this.geometries.discTop ??= new THREE.RingGeometry(inner, outer - .15, 96).rotateX(-Math.PI / 2);
+          this.geometries.discEdge ??= new THREE.RingGeometry(outer - .55, outer - .25, 96).rotateX(-Math.PI / 2);
+          this.geometries.discCover ??= new THREE.CircleGeometry(inner, 96).rotateX(-Math.PI / 2);
+          this.mesh(group, 'discBase', CAMP.wood, [0,0,0], [1,1,1]);
+          this.mesh(group, 'discTop', '#427e74', [0,.015,0], [1,1,1]);
+          this.mesh(group, 'discEdge', GOLD, [0,.03,0], [1,1,1]);
+          center = new THREE.Group(); group.add(center);
+          const cover = this.mesh(center, 'discCover', '#427e74', [0,.015,0], [1,1,1]);
+          group.userData.hole = { center, cover, normal: cover.material, alert: this.material('#ff8a34') };
+        } else {
+          this.mesh(group, 'cylinder', CAMP.wood, [0,-.35,0], [platform.w/2,.7,platform.d/2]);
+          this.mesh(group, 'cylinder', '#427e74', [0,.015,0], [platform.w/2-.15,.05,platform.d/2-.15]);
+          this.ring(group, GOLD, [0,.07,0], [platform.w/2-.4,platform.d/2-.4,.8], true);
+        }
         for (let i=0;i<8;i++) {
           const angle=i*Math.PI/4, r=platform.w*.35;
           const mark=this.mesh(group,'arrow',GOLD,[Math.sin(angle)*r,.08,Math.cos(angle)*r],[1.3,1,1.3]);
           mark.rotation.y=angle+(platform.speed>0?Math.PI/2:-Math.PI/2);
         }
-        this.mesh(group,'cylinder',CAMP.edge,[0,.05,0],[.7,.1,.7]);
+        this.mesh(center,'cylinder',CAMP.edge,[0,.05,0],[.7,.1,.7]);
         this.content.add(group); this.batchLocalMeshes(group); this.platforms.push({data:platform,group});
         return;
       }
@@ -1276,9 +1296,10 @@ export class GameScene {
       }
       if (rendered.target && state.epoch === this.fxEpoch) this.playEvents(rendered, rendered.target, player);
       rendered.target = player;
-      const floor=player.grounded? supportAt(this.course,player.x,player.z,state.time,player.y+.1):null;
-      rendered.drift = floor?.type==='conveyor'?conveyorVelocity(floor,this.stateTime,this.course.collapsed):floor?.type==='rotating'?{x:(player.z-floor.z)*floor.speed,z:-(player.x-floor.x)*floor.speed}:null;
-      rendered.bridge = floor?.type === 'crown-bridge' ? floor : null;
+      const floor=player.grounded? supportAt(this.course,player.x,player.z,player.sampleTime ?? state.time,player.y+.1):null;
+      rendered.drift = floor?.type === 'conveyor' ? conveyorVelocity(floor,this.stateTime,this.course.collapsed) : null;
+      rendered.turning = floor?.type === 'rotating' || floor?.type === 'crown-bridge'
+        ? this.course.platforms.find(p => p.id === floor.id) : null;
       rendered.group.visible = !player.eliminated;
       if (!rendered.current || Math.abs(rendered.current.z - player.z) > 15 || Math.abs(rendered.current.y - player.y) > 12) {
         rendered.current = { x: player.x, y: player.y, z: player.z, yaw: player.yaw || 0 };
@@ -1397,6 +1418,11 @@ export class GameScene {
           group.rotation.z = -(wave?.dx ?? 0) * tilt;
         }
         if(data.type==='rotating') group.rotation.y=pose.rotation;
+        if (group.userData.hole) {
+          const { center, cover, normal, alert } = group.userData.hole;
+          center.visible = !pose.innerRadius;
+          cover.material = pose.warning ? alert : normal;
+        }
         if (group.userData.crownBridge) {
           const { arrow, lamp, warning, open, off, on } = group.userData.crownBridge;
           const flash = this.calm || Math.floor(serverTime * 6) % 2;
@@ -1491,12 +1517,16 @@ export class GameScene {
       for (const player of this.players.values()) {
         if (!player.target || !player.current || player.target.eliminated) { player.shadow.visible = false; player.ring.visible = false; continue; }
         const target = player.target, current = player.current;
-        const age=Math.max(0,serverTime-(target.sampleTime??this.stateTime));
-        const extrapolate = !target.finished && !target.eliminated && !target.bumpTime ? Math.min(age,.16) : 0;
+        const sample = target.sampleTime ?? this.stateTime, disc = this.course.platforms[0];
+        const age = Math.max(0, serverTime - sample);
+        // 개방 직전 받은 좌표는 덮개가 사라진 시각까지만 바닥을 따라 옮깁니다.
+        const opening = overHole(disc, target, serverTime) && sample < disc.hole.sinkAt;
+        const extrapolate = !target.finished && !target.eliminated && !target.bumpTime
+          ? Math.min(age, .16, opening ? disc.hole.sinkAt - sample : Infinity) : 0;
         let bridgeX = 0, bridgeZ = 0;
-        if (player.bridge && extrapolate) {
-          const turn = platformPose(player.bridge, (target.sampleTime ?? this.stateTime) + extrapolate).rotation - player.bridge.rotation;
-          const dx = target.x - player.bridge.x, dz = target.z - player.bridge.z;
+        if (player.turning && extrapolate) {
+          const turn = platformTurn(player.turning, sample + extrapolate, extrapolate);
+          const dx = target.x - player.turning.x, dz = target.z - player.turning.z;
           bridgeX = dx * (Math.cos(turn) - 1) + dz * Math.sin(turn);
           bridgeZ = dz * (Math.cos(turn) - 1) - dx * Math.sin(turn);
         }
@@ -1517,11 +1547,11 @@ export class GameScene {
           player.far = far;
         }
         player.shadow.visible = !this.renderer.shadowMap.enabled;
-        const teamGround = Number.isInteger(player.team) ? (target.grounded ? { y: current.y } : supportAt(this.course, current.x, current.z, serverTime, current.y + .1)) : null;
+        const teamGround = Number.isInteger(player.team) && !opening ? (target.grounded ? { y: current.y } : supportAt(this.course, current.x, current.z, serverTime, current.y + .1)) : null;
         player.ring.visible = !!teamGround && current.y - teamGround.y < 10;
         if (teamGround) player.ring.position.set(current.x, teamGround.y + .045, current.z);
         if (player.shadow.visible) {
-          const ground = target.grounded ? { y: current.y } : own ? supportAt(this.course, current.x, current.z, serverTime, current.y + .1) : null;
+          const ground = !opening && target.grounded ? { y: current.y } : own ? supportAt(this.course, current.x, current.z, serverTime, current.y + .1) : null;
           player.shadow.visible = !!ground && current.y - ground.y < 10;
           if (ground) { player.shadow.position.set(current.x, ground.y + .035, current.z); player.shadow.scale.setScalar(this.avatarScale / (1 + Math.max(0, current.y - ground.y) * .12)); }
         }

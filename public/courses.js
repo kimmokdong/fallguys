@@ -3,7 +3,7 @@ const palette = (floor, sky = '#8d9c8b', accent = '#b85c37') => ({ floor, sky, a
 const map = (id, name, emoji, difficulty, description, tags, colors, rules = ['race'], final = false) => ({ id, name, emoji, difficulty, description, subtitle: tags.join(' · '), tags, colors, rules, final, maxPlayers: 30 });
 export const MAPS = [
   map('jelly-garden', '젤리 정원', '🌷', 1, '번호 깃발을 지나세요. 스프링클러가 지나간 틈에 안쪽을 달리거나 바깥 울타리 뒤로 돌아가세요.', ['S자 산책길', '회전 스프링클러'], palette('#638364')),
-  map('spin-city', '빙글빙글 시티', '🌀', 2, '원판은 가장자리로 밀어내요! 레이스에서는 출구 타이밍을 맞추고, 생존전에서는 중앙을 가로지르는 범퍼를 피하세요.', ['원심력 원판', '회전봉'], palette('#5d7553'), ['race', 'survival'], true),
+  map('spin-city', '빙글빙글 시티', '🌀', 2, '레이스는 출구에 맞춰 뛰어요. 생존전은 30초에 가운데가 뚫리고 점프해도 밀려요!', ['원심력 원판', '회전봉'], palette('#5d7553'), ['race', 'survival'], true),
   map('cloud-hop', '구름 징검다리', '☁️', 2, '화살표 트램펄린이 바로 다음 섬으로 보내줘요. 방향을 맞춰 밟고 착지하세요.', ['공중 섬', '방향성 트램펄린'], palette('#799075')),
   map('ice-express', '아이스 익스프레스', '🧊', 2, '손을 떼도 쭉 미끄러져요. U자 코너 전에 반대 방향으로 브레이크를 잡으세요.', ['드리프트 빙판', '이동 장애물'], palette('#4c7a78', '#8b9d96')),
   map('neon-factory', '숲속 팩토리', '⚙️', 2, '직선마다 가운데 버튼이 있어요. 밟으면 1.5초 뒤 그 직선의 벨트가 4초간 뒤집혀요. 가장자리로 달리면 버튼을 피할 수 있어요.', ['직선마다 역회전 버튼', '압축기'], palette('#637665', '#697d72', '#c5a15a')),
@@ -152,7 +152,11 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
       }
     }
     if (info.id === 'spin-city') {
-      c.platforms = []; Object.assign(turntable(0,6,29,1.1),{fling:9,rampAt:30,rampTo:1.5});
+      c.platforms = [];
+      const hole = { type: 'sink', radius: 7, sinkAt: 30, warningDuration: 3 };
+      Object.assign(turntable(0, 6, 29, 1.1), {
+        hole, fling: 9, rampAt: hole.sinkAt, rampTo: 1.5, flingStages: [[40, 9.25], [50, 9.5]],
+      });
       spin(0, 6, 22, .85); spin(0, 6, 19, -.7, 2.1);
       bumper(0, 6, { axis: 'x', range: 8, speed: 1.35 });
     }
@@ -483,12 +487,17 @@ export function createCourse(mapId, rule = 'race', seed = 0) {
   const zs=c.platforms.flatMap(t=>[t.z-Math.max(t.w,t.d)/2-(t.range||0),t.z+Math.max(t.w,t.d)/2+(t.range||0)]);
   c.bounds={x:Math.max(...xs)+20,minZ:Math.min(...zs)-20,maxZ:Math.max(...zs)+20};
   // 화면에서 한 번씩 알리는 맵 변화입니다. [시각, 문구]
-  const openAt = c.platforms.find(t => t.openAt)?.openAt, rampAt = c.platforms.find(t => t.rampAt)?.rampAt;
+  const openAt = c.platforms.find(t => t.openAt)?.openAt, disc = c.platforms.find(t => t.hole);
   c.events = [];
   if (openAt) c.events.push([openAt, c.platforms.some(t => t.openAt && t.type === 'boost') ? '🚀 역전 부스터가 열렸어요!' : '🌉 구름 다리가 열렸어요!']);
-  if (rampAt) c.events.push([rampAt, '🌀 원판이 빨라져요!']);
+  if (disc) {
+    c.events.push([disc.hole.sinkAt - disc.hole.warningDuration, '⚠️ 가운데가 뚫려요!'],
+      [disc.rampAt, '🌀 점프해도 밀려요!']);
+    for (const [at] of disc.flingStages) c.events.push([at - 3, '🌀 곧 더 세게 밀려요!']);
+  }
   if (rule === 'survival' && ['log-lake', 'tide-tiles'].includes(info.id)) c.events.push([28, '🌊 모서리가 곧 사라져요!'], [38, '🌊 바깥 줄이 곧 사라져요!']);
   c.length=Math.max(...zs); c.finishZ=c.finish?.z ?? null;
   c.tip=info.id==='sumo-ring'?info.description:c.sliding?'속도를 유지하며 5번 점프 · 떨어지면 출발점부터 다시!':info.id==='signal-square'?'무작위 색·모양으로 이동 · 대기 3초→1초 · 나머지 바닥은 열려요!':rule==='survival'?'떨어지면 탈락 · 주황색 경고를 보고 이동해요.':'번호 깃발을 순서대로 · 떨어지면 마지막 깃발에서 다시!';
+  if (disc) c.tip = '주황색 가운데를 피해요! 30초부터 점프해도 밀려요.';
   return c;
 }

@@ -63,7 +63,8 @@ async function votingRoom(t, count = 10, mapId = 'jelly-garden') {
   host.send({ type: 'create', name: '투표 방장' }); const welcome = await host.wait(ofType('welcome'));
   const guests = [];
   for (let i = 0; i < count - 1; i++) { const guest = await client(app.url); guest.send({ type: 'join', code: welcome.code, name: '투표' + i }); Object.assign(guest, await guest.wait(ofType('welcome'))); guests.push(guest); }
-  host.send({ type: 'settings', matchMode: 'elimination', mapId, mutators: true });
+  // 이 테스트는 직후 정규 판의 개표를 확인합니다. 부활전을 사이에 둔 투표는 revival.test.js에서 확인합니다.
+  host.send({ type: 'settings', matchMode: 'elimination', mapId, mutators: true, revival: false });
   await host.wait(roomWhere(r => r.settings.mutators)); await prepareRoom(guests, host, count);
   host.send({ type: 'start' }); await host.wait(roomWhere(r => r.phase === 'playing'));
   return { host, guests, room: app.rooms.get(welcome.code) };

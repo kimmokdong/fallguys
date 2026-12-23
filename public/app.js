@@ -1,4 +1,4 @@
-import { MAPS, createCourse, availableMaps, SIGNALS, signalState } from './world.js';
+import { MAPS, createCourse, availableMaps, SIGNALS, signalState, platformTiming } from './world.js';
 import { CHARACTERS, COLORS, EMOTES, GIMMICKS, TEAMS } from './catalog.js';
 import { GameScene } from './scene.js';
 import { AWARDS, resultOrder, revealedCount, roundPoints, sharedRank } from './results.js';
@@ -77,6 +77,9 @@ function runRoulette() {
 }
 // 탈락자 투표: 관전 화면에서는 탈락한 사람에게만, 결과 화면에서는 모두에게 현황을 보여 줍니다.
 const netIdOf = id => room?.players.find(p => p.id === id)?.netId;
+function nextStage() {
+  return room.players.filter(p => !p.eliminated).length <= 5 ? '결승' : '준결승';
+}
 function renderBallot() {
   const voter = canVote(room, room?.players.find(p => p.id === myId), latestState?.players.find(p => p.id === myId));
   const ballot = room?.ballot, votes = Object.values(ballot?.votes || {}), mine = ballot?.votes[netIdOf(myId)];
@@ -90,7 +93,9 @@ function renderBallot() {
       panel.dataset.key = key;
       panel.querySelector('.ballot-options').innerHTML = ballot.options.map(id => { const item = MUTATORS.find(m => m.id === id); return '<button type="button" data-vote="'+id+'" title="'+escapeHTML(item.tip)+'"><span>'+item.icon+' '+item.name+'</span><b></b></button>'; }).join('');
     }
-    panel.querySelector('.ballot-title').textContent = voter ? '👻 다음 판 규칙을 골라 주세요!' : '👻 탈락한 친구들이 다음 규칙을 고르는 중';
+    const stage = room.nextRevival || room.isRevival ? nextStage() : null;
+    panel.querySelector('.ballot-title').textContent = stage ? '👻 '+stage+(voter ? ' 규칙을 골라요!' : ' 규칙 투표 중')
+      : voter ? '👻 다음 판 규칙을 골라 주세요!' : '👻 탈락한 친구들이 다음 규칙을 고르는 중';
     for (const button of panel.querySelectorAll('[data-vote]')) {
       const count = votes.filter(vote => vote === button.dataset.vote).length;
       button.disabled = !voter;
@@ -197,6 +202,11 @@ function mapArt(map, index, course = createCourse(map.id)) {
   const project=mapProjection(course),scale=project({x:0,z:0}).scale;
   const tiles=course.platforms.map(p=>{
     const n=project(p);
+    if (p.hole) {
+      const circle = ' cx="'+n.x+'" cy="'+n.y+'"';
+      return '<circle'+circle+' r="'+p.w*scale/2+'" fill="#427e74" stroke="#344839"/>'+
+        '<circle class="map-hole"'+circle+' r="'+p.hole.radius*scale+'" fill="'+map.colors.sky+'" visibility="hidden"/>';
+    }
     if (p.shape === 'ring') {
       const r=p.w*scale/2,inner=p.innerRadius*scale,cos=Math.cos(p.arc),sin=Math.sin(p.arc);
       if (!inner) return '<circle cx="'+n.x+'" cy="'+n.y+'" r="'+r+'" fill="'+p.color+'" stroke="#344839" stroke-width=".7"/>';
@@ -532,6 +542,8 @@ function renderRoom(previous) {
     $('#match-mode').value = room.settings.matchMode;
     $('#teams-select').value = room.settings.teams || 0;
     $('#mutators-select').value = room.settings.mutators ? 'on' : 'off';
+    $('#revival-settings').hidden = room.settings.matchMode !== 'elimination';
+    $('#revival-select').value = room.settings.revival ? 'on' : 'off';
     $('#teams-settings').hidden = room.settings.matchMode === 'single';
     $('#shuffle-teams').hidden = !host || !room.settings.teams;
     $('#self-team').hidden = !room.settings.teams;
@@ -542,7 +554,7 @@ function renderRoom(previous) {
     $('.self-card').style.setProperty('--team-color', selfTeam?.hex || 'transparent');
     $('#round-rule').value=room.settings.roundRule; $('#rule-settings').hidden=room.settings.matchMode!=='single';
     $('#map-select-label').textContent=room.settings.matchMode==='elimination'?'첫 라운드 맵':'플레이할 맵';
-    $('#mode-help').textContent=room.settings.matchMode==='elimination'?'통과 인원 1라운드 80% · 2라운드 60% · 이후 절반. 5명 이하가 되면 결승! 이후 맵은 자동으로 골라요.':room.settings.matchMode==='series'?'레이스와 생존을 번갈아 겨뤄요. 떨어져도 다음 판에는 모두 다시 뛰어요.':'레이스는 완주 순위, 생존은 버틴 시간으로 겨뤄요.';
+    $('#mode-help').textContent=room.settings.matchMode==='elimination'?'통과 인원 1라운드 80% · 2라운드 60% · 이후 절반. 5명 이하가 되면 결승! 이후 맵은 자동으로 골라요. 패자부활전을 켜면 준결승 전에 탈락한 친구 1~2명이 돌아올 수 있어요.':room.settings.matchMode==='series'?'레이스와 생존을 번갈아 겨뤄요. 떨어져도 다음 판에는 모두 다시 뛰어요.':'레이스는 완주 순위, 생존은 버틴 시간으로 겨뤄요.';
     $('#rounds-select').value = room.settings.rounds || 3;
     $('#rounds-settings').hidden = room.settings.matchMode !== 'series';
     document.querySelectorAll('#settings-form select').forEach(s => { s.disabled = !host; });
@@ -583,6 +595,7 @@ function renderRoom(previous) {
     }
     if (room.phase === 'playing' && previous?.phase === 'countdown') sound.play('go');
     const map = MAPS.find((m) => m.id === room.mapId);
+    $('#course-intro small').textContent = room.isRevival ? '패자부활전 · '+room.quota+'명 부활!' : '출발 전 코스 살펴보기';
     $('#intro-map-name').textContent = map?.name || '캠프 레이스';
     $('#intro-map-tip').textContent = (map?.description || '') + (activeCourse?.mirrored ? ' 🔁 이번 판은 좌우가 뒤집혔어요!' : '');
     $('#game-map-name').textContent = map?.name || '레이스';
@@ -593,6 +606,9 @@ function renderRoom(previous) {
     const myScore = room.scores?.find((row) => row.id === myId)?.score || 0;
     $('#game-map-label').textContent = series ? `ROUND ${room.round} / ${room.settings.rounds} · ${room.rule === 'survival' ? '생존' : '레이스'} · 누적 ${myScore}점` : room.settings.matchMode==='elimination' ? (room.isFinal?'FINAL':'ROUND '+room.round)+' · '+(room.rule==='survival'?'생존':'레이스') : '단판 · '+(room.rule==='survival'?'생존':'레이스');
     if (room.settings.teams) $('#game-map-label').textContent = series ? `ROUND ${room.round} / ${room.settings.rounds} · ${TEAMS[me?.team]?.name} ${room.teamStandings.find(t=>t.team===me?.team)?.score || 0}점` : (room.isFinal?'FINAL':'ROUND '+room.round)+' · 탈락팀전 · '+room.settings.teams+'팀';
+    if (room.isRevival) $('#game-map-label').textContent = '패자부활전';
+    $('#game-screen').classList.toggle('revival', room.isRevival);
+    $('#results-overlay').classList.toggle('revival-results', Boolean(room.isRevival || room.nextRevival));
     $('#results-overlay').hidden = room.phase !== 'results';
     $('#game-screen').classList.toggle('game-results', room.phase === 'results');
     if (room.phase === 'results') renderResults();
@@ -603,7 +619,7 @@ function renderRoom(previous) {
 
 $('#ready-toggle').addEventListener('click', () => send({ type: 'ready', ready: !room.players.find(p => p.id === myId)?.ready }));
 $('#settings-form').addEventListener('change', event => {
-  const settings={mapId:$('#map-select').value,characterMode:$('#character-mode').value,matchMode:$('#match-mode').value,rounds:Number($('#rounds-select').value),roundRule:$('#round-rule').value,teams:Number($('#teams-select').value),mutators:$('#mutators-select').value==='on'};
+  const settings={mapId:$('#map-select').value,characterMode:$('#character-mode').value,matchMode:$('#match-mode').value,rounds:Number($('#rounds-select').value),roundRule:$('#round-rule').value,teams:Number($('#teams-select').value),mutators:$('#mutators-select').value==='on',revival:$('#revival-select').value==='on'};
   if(settings.matchMode==='single') settings.teams=0;
   if(settings.matchMode==='series') settings.roundRule='race';
   if(event.target.id==='match-mode' || event.target.id==='round-rule') { mapOptions(settings); settings.mapId=$('#map-select').value; }
@@ -639,11 +655,11 @@ function renderRaceState() {
   const leadersHTML=racers.filter(p=>!p.eliminated).slice(0,5).map((p,i)=>'<div class="race-leader '+(p.id===myId?'me':'')+'"><span>'+(room.rule==='race'?(i+1)+'. ':'')+escapeHTML(room.players.find(r=>r.id===p.id)?.name||'젤리')+'</span><span>'+(p.finished?'✓':'')+'</span></div>').join('');
   if (leadersHTML !== lastLeadersHTML) { $('#race-leaders').innerHTML = leadersHTML; lastLeadersHTML = leadersHTML; }
   const passed=racers.filter(p=>p.finished).length;
-  $('#round-objective').textContent=room.rule==='survival'?(room.isFinal?'마지막 한 명이 우승!':(knockout?'떨어지면 탈락 · ':'버틸수록 점수 UP · ')+alive.length+'명 생존'):knockout?(room.isFinal?'가장 먼저 왕관에 도착하세요!':'통과 '+passed+' / '+room.quota+'명'):'번호 깃발을 지나 결승선까지!';
+  $('#round-objective').textContent=room.isRevival?'패자부활전 · '+passed+' / '+room.quota+'명 부활':room.rule==='survival'?(room.isFinal?'마지막 한 명이 우승!':(knockout?'떨어지면 탈락 · ':'버틸수록 점수 UP · ')+alive.length+'명 생존'):knockout?(room.isFinal?'가장 먼저 왕관에 도착하세요!':'통과 '+passed+' / '+room.quota+'명'):'번호 깃발을 지나 결승선까지!';
   $('#round-objective').style.border='';
   // 탈락전에서 통과 자리가 얼마 남지 않으면 따로 알립니다.
   let left=null;
-  if(knockout && !room.isFinal && room.phase==='playing' && me && !me.eliminated) {
+  if(knockout && !room.isRevival && !room.isFinal && room.phase==='playing' && me && !me.eliminated) {
     if(room.rule==='race' && !me.finished) left=room.quota-passed;
     else if(room.rule==='survival') left=alive.length-room.quota;
   }
@@ -685,13 +701,13 @@ function renderRaceState() {
       const events=playerEvents(soundState,me), hit=events.find(event=>event.type==='hit');
       for(const event of events) {
         if(event.type==='hit') { $('#hit-flash').style.setProperty('--power',event.power.toFixed(2)); replay($('#hit-flash'),'show'); buzz(event.power>=.7?[45,30,45]:25); }
-        else if(event.type==='out') { fxPop('탈락…','out'); buzz(150); }
+        else if(event.type==='out' && !room.isRevival) { fxPop('탈락…','out'); buzz(150); }
         else if(event.type==='finish') { if(room.rule==='race') fxPop('🎉 '+(racers.indexOf(me)+1)+'위 완주!','lead'); buzz([30,40,30,40,90]); }
         else if(event.type==='checkpoint') { fxPop('⚑ '+(me.checkpoint+1)+'번 깃발 통과!','flag'); buzz(15); }
         else if(event.type==='spring') buzz(20);
         else if(event.type==='land' && event.power>.6) buzz(12);
       }
-      if(me.eliminated&&!soundState.eliminated) sound.play('out');
+      if(!room.isRevival&&me.eliminated&&!soundState.eliminated) sound.play('out');
       else if(me.finished&&!soundState.finished) sound.play('finish');
       else if(me.checkpoint>soundState.checkpoint) sound.play('checkpoint',1+Math.min(me.checkpoint,8)*.05);
       else if(me.springCount != null && me.springCount !== (soundState.springCount || 0) && me.fallCount === soundState.fallCount) sound.play(me.springKind === 1 ? 'rebound' : 'spring');
@@ -705,6 +721,13 @@ function renderRaceState() {
     soundState={...me};
   }
   const focus=racers.find(p=>p.id===(watchId||myId));
+  const hole = activeCourse?.platforms[0]?.hole;
+  if (hole) {
+    const timing = platformTiming(hole, latestState.time), circle = $('#course-map .map-hole');
+    if (timing.warning) $('#round-objective').textContent = Math.ceil(timing.remaining) + '초 뒤 가속 · 점프해도 밀려요!';
+    circle.setAttribute('visibility', timing.warning || !timing.active ? 'visible' : 'hidden');
+    circle.setAttribute('fill', timing.warning ? '#ff8a34' : activeCourse.colors.sky);
+  }
   if(focus && activeCourse) {
     const position=mapProjection(activeCourse)(focus);
     const dot=$('#course-map .map-player'); dot?.setAttribute('cx',position.x); dot?.setAttribute('cy',position.y);
@@ -718,7 +741,8 @@ function syncView() {
   if(key!==lastView) { lastView=key;send(data); }
 }
 function updateSpectator(me,racers) {
-  const eliminated=room.players.find(p=>p.id===myId)?.eliminated || me?.eliminated || !me;
+  // 부활전 주자는 원래 탈락 기록이 있어도 이번 판의 캐릭터를 조작합니다.
+  const eliminated=me?.eliminated || !me;
   const active=!!(eliminated || me?.finished) && ['playing','countdown'].includes(room.phase);
   const entering = active && $('#spectator-panel').hidden;
   $('#spectator-panel').hidden=!active; $('#game-screen').classList.toggle('spectating',active);
@@ -730,7 +754,9 @@ function updateSpectator(me,racers) {
   const key=options.map(p=>p.id+p.name).join('|');
   if(key!==watchOptionsKey) { $('#spectator-select').innerHTML=options.map(p=>'<option value="'+p.id+'">'+escapeHTML(p.name)+'</option>').join(''); watchOptionsKey=key; }
   $('#spectator-select').value=watchId||'';
-  $('#spectator-status').textContent=eliminated?(room.settings.matchMode==='series'?'이번 판은 여기까지! 다음 판에 다시 뛰어요.':'탈락 · 친구 관전 중'):room.settings.matchMode==='elimination'?'통과 확정 · 친구 관전 중':'완주! '+(me?.finishTime?.toFixed(2)||'')+'초';
+  $('#spectator-status').textContent=room.isRevival
+    ? (!me ? '준결승 진출! 친구들을 응원해 주세요' : '완주! 친구들을 응원해요')
+    : eliminated?(room.settings.matchMode==='series'?'이번 판은 여기까지! 다음 판에 다시 뛰어요.':'탈락 · 친구 관전 중'):room.settings.matchMode==='elimination'?'통과 확정 · 친구 관전 중':'완주! '+(me?.finishTime?.toFixed(2)||'')+'초';
   $('#spectator-self').hidden=eliminated;
   $('#spectator-prev').disabled=$('#spectator-next').disabled=candidates.length<2;
   scene?.followPlayer(watchId);
@@ -756,21 +782,24 @@ function renderResults() {
     const pips = series || !t.total ? '' : '<b class="team-alive" aria-hidden="true"><em>'+t.alive+'</em>/'+t.total+'</b><div class="team-pips" aria-hidden="true">'+'<i class="on"></i>'.repeat(t.alive)+'<i></i>'.repeat(t.total-t.alive)+'</div>';
     return '<div class="team-standing'+(!series&&!t.alive&&!t.winner?' out':'')+'" role="listitem" style="--team-color:'+team.hex+'"><strong>'+(series?t.rank+'위 · ':'')+team.name+'</strong>'+pips+'<span>'+detail+'</span></div>';
   }).join('');
-  const key = `${room.code}:${room.startsAt}`;
+  const key = `${room.code}:${room.startsAt}:${room.matchOver}`;
   if (resultsKey !== key) {
     clearInterval(resultsTimer);
     resultsKey = key; shownResults = 0; skipReveal = false;
     const overall = room.settings.matchMode === 'series' && room.round >= room.settings.rounds;
     const tournamentFinal=room.settings.matchMode==='elimination' && room.matchOver;
+    const revival = room.isRevival && !tournamentFinal;
     orderedResults = resultOrder(tournamentFinal ? room.standings : overall ? room.scores.map((r) => ({ ...r, status: 'finished', overall: true })) : room.results);
     revealStart = performance.now() - Math.max(0, Date.now() - (room.resultsAt || Date.now()));
-    $('#result-title').textContent = overall ? `${room.settings.rounds}판의 승부, 최종 결과는?` : room.settings.matchMode === 'series' ? `${room.round} / ${room.settings.rounds} 라운드 결과` : '우리의 경기, 그 결과는?';
-    $('#result-subtitle').textContent = overall ? '누적 점수가 낮은 순위부터… 최종 우승자를 만나요!' : '낮은 순위부터 차례차례… 마지막에 우승자를 만나요!';
+    $('#result-title').textContent = revival ? '패자부활전 결과' : overall ? `${room.settings.rounds}판의 승부, 최종 결과는?` : room.settings.matchMode === 'series' ? `${room.round} / ${room.settings.rounds} 라운드 결과` : '우리의 경기, 그 결과는?';
+    $('#result-subtitle').textContent = revival ? '함께 달린 친구들에게 박수!' : overall ? '누적 점수가 낮은 순위부터… 최종 우승자를 만나요!' : '낮은 순위부터 차례차례… 마지막에 우승자를 만나요!';
     $('#results-list').style.setProperty('--columns', Math.min(orderedResults.length <= 12 ? 4 : 6, orderedResults.length));
     $('#results-list').style.setProperty('--rows', Math.max(1, Math.ceil(orderedResults.length / (orderedResults.length <= 12 ? 4 : 6))));
     $('#results-overlay').classList.toggle('crowded', orderedResults.length > 12);
+    $('#results-overlay').classList.toggle('qualifying', room.settings.matchMode === 'elimination' && !room.matchOver);
     $('#spotlight-person').innerHTML = '<strong>누가 먼저 나올까?</strong>';
     $('#result-spotlight').classList.remove('winner');
+    delete $('#result-spotlight').dataset.qualified;
     $('#results-list').innerHTML = orderedResults.map((r, i) => {
       const color = COLORS.find((c) => c.id === r.color) || COLORS[0];
       const character = CHARACTERS.find((c) => c.id === r.character) || CHARACTERS[0];
@@ -780,8 +809,8 @@ function renderResults() {
       const score = room.scores?.find((row) => row.id === r.id)?.score || 0;
       const points = roundPoints(r, room.results.length, sharedRank(r, room.results));
       const series=room.settings.matchMode==='series', knockout=room.settings.matchMode==='elimination';
-      const value=series?(r.overall?r.score:score)+'점':knockout?(r.id===room.winnerId||room.matchOver&&r.qualified?'우승':r.qualified?'통과':'탈락'):room.rule==='survival'?(r.status==='survived'?'생존':Number(r.time||0).toFixed(1)+'초'):r.status==='finished'?Number(r.time).toFixed(2)+'초':'미완주';
-      const detail=series?(r.overall?r.completed+'회 성공':'이번 판 +'+points+'점'):knockout?(r.eliminationRound?r.eliminationRound+'라운드 탈락':room.isFinal?'결승':room.round+'라운드'):room.rule==='survival'?(r.status==='survived'?'끝까지 버텼어요':'떨어져서 탈락'):'완주 기록';
+      const value=revival?(r.qualified?'부활!':'탈락'):series?(r.overall?r.score:score)+'점':knockout?(r.id===room.winnerId||room.matchOver&&r.qualified?'우승':r.qualified?'통과':'탈락'):room.rule==='survival'?(r.status==='survived'?'생존':Number(r.time||0).toFixed(1)+'초'):r.status==='finished'?Number(r.time).toFixed(2)+'초':'미완주';
+      const detail=revival?'패자부활전':series?(r.overall?r.completed+'회 성공':'이번 판 +'+points+'점'):knockout?(r.eliminationRound?r.eliminationRound+'라운드 탈락':room.isFinal?'결승':room.round+'라운드'):room.rule==='survival'?(r.status==='survived'?'끝까지 버텼어요':'떨어져서 탈락'):'완주 기록';
       const team = room.settings.teams && TEAMS[r.team];
       return `<article class="result-tile ${team ? 'team-card' : ''} ${r.id === myId ? 'me' : ''} ${isSuccessful(r) && r.rank === 1 ? 'winner' : isSuccessful(r) && r.rank === 2 ? 'silver' : isSuccessful(r) && r.rank === 3 ? 'bronze' : ''}" role="listitem" aria-label="결과 공개 대기" data-index="${i}" style="--jelly-color:${color.hex};${team ? `--team-color:${team.hex};` : ''}order:${orderedResults.length - i}"><div class="result-front" aria-hidden="true"><span class="tile-rank">${tied ? '공동 ' : ''}${place}</span>${r.id === myId ? '<span class="tile-me">나</span>' : ''}<div class="result-photo">${photo}</div><div class="tile-caption"><strong>${escapeHTML(r.name)}</strong><b class="result-value">${escapeHTML(value)}</b></div><small class="tile-detail">${escapeHTML(detail)}</small></div><div class="result-back" aria-hidden="true"><span>?</span><small>${tied ? '공동 ' : ''}${place}</small></div></article>`;
     }).join('');
@@ -805,18 +834,26 @@ function updateResultReveal() {
   const count = skipReveal || reducedMotion ? total : revealedCount(total, performance.now() - revealStart);
   const advanced = count > shownResults;
   const tiles = $('#results-list').children;
+  const qualifying = room.settings.matchMode === 'elimination' && !room.matchOver;
   for (let i = shownResults; i < count; i++) {
     const result = orderedResults[i], tile = tiles[i];
+    // 동시 탈락 뒤 함께 통과한 사람도 서버가 확정한 결과로만 칠합니다.
+    if (qualifying) tile.dataset.qualified = result.qualified;
     tile.classList.add('revealed');
     tile.querySelector('.result-front').setAttribute('aria-hidden', 'false');
     tile.setAttribute('aria-label', `${placeLabel(result)} ${result.name}, ${tile.querySelector('.result-value').textContent}${result.id === myId ? ', 나' : ''}`);
   }
   if (advanced) {
     const last = orderedResults[count - 1];
-    $('#result-subtitle').textContent = `${placeLabel(last)} · ${last.name}${last.id === myId ? ' (나)' : ''}`;
     const currentTile = tiles[count - 1];
+    // 카드에는 결과를 남기고, 한 명씩 크게 소개할 때는 함께 달린 친구에게 박수를 보냅니다.
+    const applause = room.isRevival && !room.matchOver && !last.qualified;
+    const place = applause ? '👏' : currentTile.querySelector('.tile-rank').textContent;
+    const detail = applause ? '' : currentTile.querySelector('.result-value').textContent+' · '+currentTile.querySelector('.tile-detail').textContent;
+    $('#result-subtitle').textContent = `${applause ? '👏' : placeLabel(last)} · ${last.name}${last.id === myId ? ' (나)' : ''}`;
+    if (qualifying) $('#result-spotlight').dataset.qualified = last.qualified;
     $('#result-spotlight').classList.toggle('winner', last.rank === 1 && isSuccessful(last) && (!last.overall || last.score > 0));
-    $('#spotlight-person').innerHTML = '<b class="spot-place">' + escapeHTML(currentTile.querySelector('.tile-rank').textContent) + '</b>' + currentTile.querySelector('.result-photo').innerHTML + '<strong>' + escapeHTML(last.name) + '</strong><p>' + escapeHTML(currentTile.querySelector('.result-value').textContent)+' · '+escapeHTML(currentTile.querySelector('.tile-detail').textContent) + '</p>';
+    $('#spotlight-person').innerHTML = '<b class="spot-place">' + escapeHTML(place) + '</b>' + currentTile.querySelector('.result-photo').innerHTML + '<strong>' + escapeHTML(last.name) + '</strong><p>' + escapeHTML(detail) + '</p>';
     shownResults = count;
   }
   const done = count === total;
@@ -825,7 +862,7 @@ function updateResultReveal() {
   $('#skip-results').hidden = done;
   $('#return-lobby').disabled = !done || room.hostId !== myId;
   const nextRound = hasNextRound(room);
-  $('#return-lobby').textContent = nextRound ? `${room.round + 1} 라운드 시작하기 →` : '대기실로 돌아가기 →';
+  $('#return-lobby').textContent = room.nextRevival ? '패자부활전 시작' : room.isRevival && nextRound ? nextStage()+' 시작' : nextRound ? `${room.round + 1} 라운드 시작하기 →` : '대기실로 돌아가기 →';
   $('#results-help').textContent = !done ? '두근두근, 다음 젤리는 누구일까요?' : nextRound ? `점수가 누적됐어요. 방장이 다음 라운드를 시작할 수 있어요.` : room.hostId === myId ? '다른 맵에서 한 판 더 달려볼까요?' : '방장이 대기실로 돌아가면 함께 이동해요.';
   if (done) {
     clearInterval(resultsTimer);
@@ -841,6 +878,17 @@ function updateResultReveal() {
       $('#result-title').textContent=room.matchOver?(room.winnerId?(room.standings.find(r=>r.id===room.winnerId)?.name+' 님, 최종 우승!'):'이번 경기에는 우승자가 없어요'):room.tieBreak?'결승 동률 · 한 번 더 겨뤄요!':room.results.filter(r=>r.qualified).length+'명, 다음 라운드 진출!';
       $('#result-subtitle').textContent=room.matchOver?'다음 경기에는 모두 다시 함께해요.':room.tieBreak?'남은 참가자끼리 레이스 결승을 다시 진행해요.':room.rule==='survival'?'제한 시간까지 생존한 참가자는 모두 통과해요.':'완주 순위로 통과자가 정해졌어요.';
       $('#results-help').textContent=nextRound?'탈락한 친구도 끝까지 관전할 수 있어요.':'방장이 대기실로 돌아가면 함께 이동해요.';
+      if (room.nextRevival) {
+        const { count, quota } = room.nextRevival;
+        $('#result-title').textContent = '패자부활전 · '+count+'명 중 '+quota+'명 부활!';
+        $('#result-subtitle').textContent = '시간 안에 먼저 도착하면 돌아와요.';
+        $('#results-help').textContent = '통과한 친구는 응원해 주세요!';
+      } else if (room.isRevival && nextRound) {
+        const revived = room.results.filter(r => r.qualified).length;
+        $('#result-title').textContent = revived ? '패자부활전 · '+revived+'명 부활!' : '패자부활전 끝!';
+        $('#result-subtitle').textContent = '함께 달린 친구들에게 박수!';
+        $('#results-help').textContent = '다음은 '+nextStage()+'이에요.';
+      }
     }
     if(room.settings.matchMode!=='elimination' && room.rule==='survival' && !winner?.overall) $('#result-title').textContent=winners.length>1?winners.length+'명, 끝까지 생존!':winner?winner.name+' 님, 생존 성공!':'모두 떨어졌어요! 다음에 다시 도전해요.';
     if(room.settings.teams && !nextRound) {
@@ -869,7 +917,8 @@ setInterval(() => {
 }, 1000 / 30);
 setInterval(() => {
   if (!room || !['countdown', 'playing'].includes(room.phase)) { if (urgentSecond) setUrgent(false); return; }
-  const remaining = latestState && room.phase === 'playing' ? Math.max(0, room.settings.duration - latestState.time - (performance.now() - stateAt) / 1000) : room.settings.duration;
+  const duration = (room.endsAt - room.startsAt) / 1000;
+  const remaining = latestState && room.phase === 'playing' ? Math.max(0, duration - latestState.time - (performance.now() - stateAt) / 1000) : duration;
   const seconds = Math.ceil(remaining);
   // 마지막 10초: 초마다 째깍 소리를 내고 음악을 조금 빠르게 틉니다.
   const urgent = room.phase === 'playing' && !!latestState && remaining > 0 && remaining <= 10;

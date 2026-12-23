@@ -488,6 +488,13 @@ for (const mode of ['series', 'elimination']) {
   test(`${name} 첫 맵이 생존 전용이면 생존 → 레이스 → 생존 순서로 진행한다`, async t => {
     const { host, room } = await survivalRoom(t, mode, 10);
     for (const [i, rule] of ['survival', 'race', 'survival'].entries()) {
+      // 2라운드 뒤 부활전을 거쳐도 정규 판은 생존 → 레이스 → 생존으로 이어집니다.
+      if (mode === 'elimination' && i === 2) {
+        host.send({ type: 'next' });
+        await host.wait(roomWhere(r => r.phase === 'playing' && r.isRevival && r.round === 2));
+        room.endsAt = Date.now() - 1;
+        await host.wait(roomWhere(r => r.phase === 'results' && r.isRevival));
+      }
       host.send({ type: i ? 'next' : 'start' });
       const { room: opened } = await host.wait(roomWhere(r => r.phase === 'playing' && r.round === i + 1));
       assert.equal(opened.isFinal, false);

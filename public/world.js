@@ -155,6 +155,27 @@ function turntableSpin({ speed, rampAt = Infinity, rampTo = 1 }, time) {
   return { angle: time * speed + gain * (easing * easing / 12 + Math.max(0, since - 6)), speed: speed + gain * easing / 6 };
 }
 
+// 원본 발판의 두 시각을 비교해 탑승자의 이동과 화면 예측에 같은 회전량을 씁니다.
+export function platformTurn(platform, time, dt) {
+  if (platform.type === 'rotating') return platform.rampAt
+    ? turntableSpin(platform, time).angle - turntableSpin(platform, time - dt).angle : platform.speed * dt;
+  return platformPose(platform, time).rotation - platformPose(platform, time - dt).rotation;
+}
+
+export function overHole(disc, player, time) {
+  return disc?.hole && time >= disc.hole.sinkAt && Math.hypot(player.x - disc.x, player.z - disc.z) < disc.hole.radius;
+}
+
+// 바깥으로 미는 힘은 각 단계가 시작될 때부터 4초에 걸쳐 높입니다.
+function discFling(disc, time) {
+  let force = disc.fling;
+  for (const [at, target] of disc.flingStages) {
+    if (time <= at) break;
+    force += (target - force) * Math.min(1, (time - at) / 4);
+  }
+  return force;
+}
+
 // flip초마다 방향이 바뀌는 바람입니다. 바뀌기 1.2초 전에 알립니다.
 export function fanGust(fan, time) {
   if (!fan.flip) return { sign: 1, warning: false };
@@ -168,7 +189,14 @@ export function platformPose(platform, timeSeconds, state = {}, course = {}) {
   if(platform.type==='seesaw') return {...platform,rise:platform.w*Math.tan(state[platform.id]||0),run:platform.w};
   if (platform.type === 'rotating') {
     const { angle, speed } = turntableSpin(platform, timeSeconds);
-    return { ...platform, rotation: (platform.rotation || 0) + angle, speed };
+    const pose = { ...platform, rotation: (platform.rotation || 0) + angle, speed };
+    if (platform.hole) {
+      const timing = platformTiming(platform.hole, timeSeconds);
+      pose.innerRadius = timing.active ? 0 : platform.hole.radius;
+      pose.warning = timing.warning;
+      pose.fling = discFling(platform, timeSeconds);
+    }
+    return pose;
   }
   if (platform.type !== 'moving') return platform;
   const pose = { ...platform };
@@ -344,6 +372,7 @@ export function supportAt(course, x, z, timeSeconds, ceiling = Infinity) {
     const p = platformPose(platform, timeSeconds, course.collapsed, course), rotation = p.rotation || 0;
     const cos = rotation ? Math.cos(rotation) : 1, sin = rotation ? Math.sin(rotation) : 0;
     const dx = x - p.x, dz = z - p.z, lx = dx * cos - dz * sin, lz = dx * sin + dz * cos;
+    if (p.hole && Math.hypot(dx, dz) < p.innerRadius) continue;
     const inside = p.shape === 'ring'
       ? Math.hypot(lx, lz) >= Math.max(0, p.innerRadius - margin) && Math.hypot(lx, lz) < p.w / 2 + margin && ((Math.atan2(lz, lx) + Math.PI * 2) % (Math.PI * 2)) <= p.arc + 1e-9
       : p.type === 'rotating' ? Math.hypot(lx / (p.w / 2 + margin), lz / (p.d / 2 + margin)) < 1 : Math.abs(lx) < p.w / 2 + margin && Math.abs(lz) < p.d / 2 + margin;
@@ -385,6 +414,16 @@ export function stepPlayer(player, input = {}, course, timeSeconds, delta, settl
   player.jumpHeld = !!input.jump; player.diveHeld = !!input.dive;
   // 이번 단계에 발판을 밟았는지 기록합니다. 착지 직후 예약 점프로 떠도 붕괴·깃발 판정에 사용합니다.
   player.touched = false;
+  const disc = course.platforms[0];
+  // 개방 순간 중앙에 있으면 예약 점프나 범퍼로 다시 튀어 오르지 않고 구멍으로 떨어집니다.
+  if (overHole(disc, player, timeSeconds) && (timeSeconds - dt < disc.hole.sinkAt || player.grounded)) player.dropping = true;
+  if (player.dropping) {
+    player.grounded = false; player.supportId = null; player.coyoteTime = player.jumpBuffer = 0;
+    player.vx = player.vz = 0; player.vy = Math.min(0, player.vy) - P.gravity * dt;
+    player.y += player.vy * dt;
+    if (settle) settlePlayer(player, course, timeSeconds);
+    return;
+  }
   for (const key of ['diveCooldown', 'diveTime', 'hitCooldown', 'bounceCooldown', 'bumpTime', 'ghostTime', 'springControl']) player[key] = Math.max(0, (player[key] || 0) - dt);
   if (player.grounded && player.supportId) {
     const platform = platformById(course, player.supportId);
@@ -393,9 +432,7 @@ export function stepPlayer(player, input = {}, course, timeSeconds, delta, settl
       player.x += after.x - before.x; player.y += after.y - before.y; player.z += after.z - before.z;
     }
     if (platform?.type === 'rotating' || platform?.type === 'crown-bridge') {
-      // 가속 구간과 회전 다리에서는 화면과 같은 두 시각의 각도 차만큼 옮깁니다.
-      const angle = platform.type === 'rotating' && !platform.rampAt ? platform.speed * dt :
-        platformPose(platform, timeSeconds).rotation - platformPose(platform, timeSeconds - dt).rotation;
+      const angle = platformTurn(platform, timeSeconds, dt);
       const cos = Math.cos(angle), sin = Math.sin(angle);
       const dx = player.x - platform.x, dz = player.z - platform.z;
       player.x = platform.x + dx * cos + dz * sin;
@@ -431,8 +468,19 @@ export function stepPlayer(player, input = {}, course, timeSeconds, delta, settl
     player.vx += (ix * runSpeed - player.vx) * smoothing;
     player.vz += (iz * runSpeed - player.vz) * smoothing;
   }
+  const openDisc = disc?.hole && timeSeconds >= disc.hole.sinkAt;
+  if (openDisc) {
+    // 착지하면 공중 시간을 줄이고, 장애물에 맞아 튕긴 동안은 더하지 않습니다.
+    const change = player.grounded ? -dt : player.hitCooldown > 0 ? 0 : dt;
+    player.discAirTime = clamp((player.discAirTime || 0) + change, 0, 2);
+  }
   if(player.grounded && floor.type==='rotating' && floor.fling) {
     player.vx+=(player.x-floor.x)*floor.fling*dt; player.vz+=(player.z-floor.z)*floor.fling*dt;
+  } else if (!player.grounded && openDisc) {
+    // 한 번의 회피 점프는 그대로 두고, 연달아 뛰면 지상 힘의 25%에서 65%까지 밀어냅니다.
+    const airFactor = .25 + .4 * Math.max(0, player.discAirTime - 1);
+    const push = discFling(disc, timeSeconds) * airFactor * dt;
+    player.vx += (player.x - disc.x) * push; player.vz += (player.z - disc.z) * push;
   }
   if (magnitude > 0.1) player.yaw = Math.atan2(ix, iz);
   if (player.grounded && floor.type === 'boost' && player.bounceCooldown <= 0) boost(player, floor, P);
@@ -544,12 +592,13 @@ function pushBySprinkler(player, sprinkler, course, time, dt, P) {
 
 // 벽·장애물에서 밀어낸 적이 있으면 true를 돌려줍니다.
 function resolveCourseContacts(player, course, timeSeconds, hazards = true) {
+  if (player.dropping) return false;
   const P = physicsOf(course);
   let moved = false;
   // 높은 발판의 옆면 충돌도 처리해 계단 내부로 뚫고 들어가지 않게 합니다.
   for (const platform of course.platforms) {
     const p = platformPose(platform, timeSeconds, course.collapsed, course);
-    if (p.shape === 'ring' || p.rise || p.y <= player.y + P.stepTolerance || p.y - P.platformThickness >= player.y + P.bodyHeight || !platformActive(p, timeSeconds, course.collapsed, course.seed)) continue;
+    if (p.shape === 'ring' || p.innerRadius || p.rise || p.y <= player.y + P.stepTolerance || p.y - P.platformThickness >= player.y + P.bodyHeight || !platformActive(p, timeSeconds, course.collapsed, course.seed)) continue;
     if (resolveBox(player, p.x, p.z, p.w, p.d, p.rotation || 0, p.type === 'rotating', P.bodyRadius)) moved = true;
   }
   if (course.rule === 'survival' && timeSeconds < P.survivalGrace) return moved;
@@ -600,7 +649,9 @@ function resolveCourseContacts(player, course, timeSeconds, hazards = true) {
       const knockback = punching ? obstacle.force || P.punchKnockback : obstacle.type === 'bumper' ? P.bumperKnockback : P.hazardKnockback;
       player.vx += hit.x * knockback;
       player.vz += hit.z * knockback;
-      player.vy = Math.max(player.vy, punching ? 6 : 4.5); player.grounded = false; player.hitCooldown = 0.3;
+      // 구멍 위에서 회전봉과 범퍼가 번갈아 맞으며 공중에 계속 떠 있는 일을 막습니다.
+      if (!overHole(course.platforms[0], player, timeSeconds)) player.vy = Math.max(player.vy, punching ? 6 : 4.5);
+      player.grounded = false; player.hitCooldown = 0.3;
       player.coyoteTime = 0;
       // 펀치에 맞으면 쿠션처럼 공중 조작을 줄여 실제로 멀리 날아갑니다.
       if (punching) spring(player, obstacle, 1, P);
@@ -806,10 +857,10 @@ export function stepPlayers(players, inputs, course, timeSeconds, delta) {
       let overlapped = false;
       for (let i = 0; i < players.length; i++) {
         const a = players[i];
-        if (a.finished || a.eliminated || a.ghostTime > 0 || a.y < -2) continue;
+        if (a.finished || a.eliminated || a.dropping || a.ghostTime > 0 || a.y < -2) continue;
         for (let j = i + 1; j < players.length; j++) {
           const b = players[j];
-          if (b.finished || b.eliminated || b.ghostTime > 0 || b.y < -2 || Math.abs(a.y - b.y) >= P.bodyHeight) continue;
+          if (b.finished || b.eliminated || b.dropping || b.ghostTime > 0 || b.y < -2 || Math.abs(a.y - b.y) >= P.bodyHeight) continue;
           const dx = b.x - a.x, dz = b.z - a.z;
           const distance = Math.hypot(dx, dz), overlap = P.bodySpacing - distance;
           if (overlap <= 0) continue;

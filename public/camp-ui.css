@@ -329,3 +329,62 @@ dialog{max-height:calc(100dvh - 2 * var(--screen-gap))}
 @media(pointer:coarse) and (max-width:599px){.emote-bar{left:16px;bottom:154px;transform:none}}
 @media(max-width:599px){.camp-result-body{order:1}.results-footer{order:2}.result-extras>*{flex-basis:100%}.award{flex-direction:column;gap:1px;padding:6px 4px;text-align:center}.award>span{font-size:20px}.award p{width:100%}.award em{white-space:normal;font-size:12px}.results-footer>.emote-bar{margin:0 auto}}
 @media(min-width:600px) and (max-height:700px){.award>span{font-size:18px}.award{padding:2px 9px}.ballot-options button{min-height:38px}.results-footer>.emote-bar button{width:42px;height:42px}}
+
+/* 주황색 덮개 위에서도 구멍 예고가 읽히도록 합니다. */
+.course-map:has(.map-hole)+.round-objective{width:max-content}
+#game-screen:has(.map-hole) .fx-pop.warn{background:#632f1de8;color:#fff2d9;padding:.18em .5em;border-radius:.5em;text-shadow:none}
+
+/* 통과 여부는 공개된 앞면에만 표시합니다. 팀 색과 순위보다 판정 색을 우선합니다. */
+.qualifying .result-back{color:#33482f}
+.qualifying [data-qualified=true]{--result-paper:#c6d9b5;--result-edge:#73936b;--result-ink:#233d2b}
+.qualifying [data-qualified=false]{--result-paper:#e6bdb1;--result-edge:#b77869;--result-ink:#502b26}
+.qualifying .result-tile.revealed[data-qualified] .result-front{background:var(--result-paper)!important;border-color:var(--result-edge)}
+.qualifying .result-tile.revealed.me[data-qualified] .result-front{border:3px solid #b58328}
+.qualifying .revealed[data-qualified] :is(.tile-rank,.tile-caption strong,.result-value,.tile-detail){color:var(--result-ink)!important}
+.qualifying .result-spotlight[data-qualified=false]:not(.winner){background:radial-gradient(ellipse at 50% 38%,#efd0bf,#d5a296);border-color:var(--result-edge)}
+.qualifying .result-spotlight{color:var(--result-ink,#233d2b)}
+.qualifying .result-spotlight>span,.qualifying #spotlight-person>p{color:inherit}
+.qualifying .result-spotlight>span{border-color:currentColor}
+
+/* 작은 화면에서도 부활 인원과 응원 버튼을 함께 보여 줍니다. */
+.revival-results .results-heading h2{font-size:clamp(18px,5.4vw,30px);word-break:keep-all}
+.revival #game-map-label{font-size:12px;letter-spacing:0}
+.revival-results .ballot-options button[aria-pressed=true]{background:#315b40}
+@media(max-width:599px),(max-height:480px){
+  .revival-results .team-standing{flex-basis:150px;padding:4px 6px}
+  .revival-results .team-alive em{font-size:15px}
+  .revival-results .ballot-options button{font-size:12px;padding:2px;gap:0 3px;line-height:1.25}
+}
+@media(max-width:599px){
+  .revival-results .team-pips i{width:15px;height:15px}
+  .revival-results #spotlight-person img{height:95px}
+  .revival-results .result-spotlight{padding:8px;min-height:0}
+  .revival .spectator-panel>strong{word-break:keep-all;line-height:1.4}
+  .revival .spectator-panel>.emote-bar{gap:4px}
+  .revival .spectator-panel>.emote-bar button{width:36px;height:40px}
+}
+@media(min-width:600px) and (max-height:480px){
+  .revival-results .result-spotlight,.revival-results .album-heading{display:none}
+  .revival-results .results-card{padding-top:8px;overflow-y:auto}
+  .revival-results .reveal-progress{margin:3px 0}
+  .revival-results .team-pips{display:none}
+  .revival-results .results-footer{padding-block:4px}
+  .revival-results .team-standings{margin-bottom:5px}
+  .revival-results .camp-result-body{display:flex;min-height:90px}
+  .revival-results .results-list{grid-auto-rows:90px;overflow:auto}
+  .revival-results .result-album{flex:1;min-width:0}
+  .revival-results .results-heading h2{font-size:20px}
+  .revival .game-top{top:10px}
+  .revival .game-map{padding:8px 14px}
+  .revival .game-timer{padding:5px 18px}
+  .revival .game-timer strong{font-size:25px}
+  .revival .course-intro{padding:8px 15px;bottom:36%;background:#dfd5bb}
+  .revival .course-intro h2{font-size:20px;margin:4px 0}
+  .revival .course-intro p{font-size:12px;line-height:1.4;margin:4px 0}
+  .revival .course-intro>span{margin-top:5px;padding-top:5px}
+}
+@media(min-width:600px) and (max-height:350px){
+  .revival-results .team-standing{display:flex;align-items:center;gap:6px;flex-basis:190px}
+  .revival-results .team-standing span{margin:0}
+  .revival-results .team-alive{display:none}
+}
