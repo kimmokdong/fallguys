@@ -349,7 +349,7 @@ Render 배포 후 공개 파일이 로컬 구현과 일치하는 것을 확인�
 - AWS 배포 기준은 `fa03efe5034902a8cc7ba79f8ed0d880326c2189`입니다. 2026-10-22에 게임 컨테이너만 교체했습니다. 로컬·패키지·서버 테스트가 각각 97개 통과했습니다. 패키지 sha256은 `b3ff2c76c915f09356cc01c00e9d61cee8774dd7d8f72c07c1583fe557b95f4e`이고, CloudShell에 올린 패키지와 배포 스크립트의 해시가 로컬과 같았습니다.
 - 교체 전·직전 접속 0개를 확인했습니다. 교체 후 `/healthz`는 `{"ok":true,"rooms":0,"connections":0}`, 캠프 젤리·캠프 페인트·도서·AI 사이트 모두 HTTP 200, `ACCESS_RESTORED`와 22번 포트 원복(`lightsail-connect`만)을 확인했습니다. 공개 서버의 index·app·scene·world·courses·network 6개 파일이 커밋과 일치하고, 운영 첫 화면의 3D 캐릭터를 확인했습니다. 백업은 `/opt/camp-jelly/backups/pre-fa03efe-20261022T045450.tar.gz`, 복구 이미지는 `camp-jelly-game:rollback-20261022T045450`입니다.
 
-## AWS 운영 (최신 게임 배포: 2026-12-22, `3357a3f`)
+## AWS 운영 (최신 게임 배포: 2026-12-23, `5e7b751`)
 
 접속 주소: https://camp-jelly.43-200-53-244.nip.io/
 
@@ -362,11 +362,20 @@ Render 배포 후 공개 파일이 로컬 구현과 일치하는 것을 확인�
 
 `/opt/camp-jelly`에서 `compose.yaml`로 게임 서버 1개와 Caddy HTTPS 프록시를 실행합니다. 게임 포트 3000은 외부에 게시하지 않고 80/443만 전체 공개합니다. SSH는 Lightsail 브라우저 접속으로 제한했으며 배포에 사용한 CloudShell IP 허용은 제거했습니다. SSH 암호 접속은 비활성화되어 있습니다. 임시 SSH 인증서는 CloudShell에서만 사용하고 작업 종료 시 삭제합니다. 서버에는 GitHub 토큰이나 AWS 영구 액세스 키를 저장하지 않았습니다.
 
-Caddy 인증서는 Docker 볼륨에 보존되며 서비스는 재부팅 후 자동 시작합니다. 로그 보관 크기를 제한합니다. 48kbps 음원·바이너리 통신·정적 파일 압축과 캐시를 유지합니다. 게임 소스 배포 기준은 `cdf8f88`(2026-12-04, 맵 밸런스·돌발 규칙 5종)입니다. 이전 기준은 `807338f`(2026-12-02), `d4c18bd`(2026-12-01), `c907f13`(2026-11-11), `7902d2d`(2026-10-30), `4e49c3c`(2026-10-27), `fa03efe`(2026-10-22), `24d7d9b`(2026-10-19), `7cbfbcd`(2026-10-14), `f6127bc`(2026-10-07)입니다. [deploy/DEPLOY_AWS.md](deploy/DEPLOY_AWS.md)의 `deploy/pack.sh`·`deploy/cloudshell-deploy.sh`로 배포했으며, 서버 안에서 새 이미지의 `npm test` 통과를 확인한 뒤 게임 컨테이너만 교체했습니다. 기존 `.env`와 공유 프록시의 `/opt/camp-paint/deploy/Caddyfile.gateway`, `/opt/camp-paint/deploy/proxy.override.yaml`은 수정하지 않았으며 Caddy를 재시작하거나 reload하지 않았습니다. 최신 배포 전 소스는 `backups/pre-cdf8f88-20261204T072853.tar.gz`, 실행 이미지는 `camp-jelly-game:rollback-20261204T072853`로 백업했습니다.
+Caddy 인증서는 Docker 볼륨에 보존되며 서비스는 재부팅 후 자동 시작합니다. 로그 보관 크기를 제한합니다. 48kbps 음원·바이너리 통신·정적 파일 압축과 캐시를 유지합니다. 게임 소스 배포 기준은 `5e7b751`(2026-12-23, 패자부활전·결과 카드 색·빙글빙글 시티 후반)입니다. 이전 기준은 `3357a3f`(2026-12-22), `93a7edd`(2026-12-10), `cdf8f88`(2026-12-04), `807338f`(2026-12-02), `d4c18bd`(2026-12-01), `c907f13`(2026-11-11), `7902d2d`(2026-10-30), `4e49c3c`(2026-10-27), `fa03efe`(2026-10-22), `24d7d9b`(2026-10-19), `7cbfbcd`(2026-10-14), `f6127bc`(2026-10-07)입니다. [deploy/DEPLOY_AWS.md](deploy/DEPLOY_AWS.md)의 `deploy/pack.sh`·`deploy/cloudshell-deploy.sh`로 배포했으며, 서버 안에서 새 이미지의 `npm test` 통과를 확인한 뒤 게임 컨테이너만 교체했습니다. 기존 `.env`와 공유 프록시의 `/opt/camp-paint/deploy/Caddyfile.gateway`, `/opt/camp-paint/deploy/proxy.override.yaml`은 수정하지 않았으며 Caddy를 재시작하거나 reload하지 않았습니다. 최신 배포 전 소스는 `backups/pre-cdf8f88-20261204T072853.tar.gz`, 실행 이미지는 `camp-jelly-game:rollback-20261204T072853`로 백업했습니다.
 
 2026-09-29 배포에서는 캠프 젤리의 HSTS를 추가했으며 다른 사이트 경로를 유지했습니다. 당시 백업 이름은 `backups/pre-b68c817.tar.gz`, `backups/Caddyfile.gateway-pre-b68c817`, `camp-jelly-game:pre-b68c817`입니다.
 
 ### 검증
+
+#### 2026-12-23 배포 검증 (5e7b751, 패자부활전·결과 카드 색·빙글빙글 시티 후반)
+
+- 기능 브랜치 `feat/dynamic-map-devices`의 `5e7b751`을 `deploy/pack.sh`로 묶었습니다(패키지 sha256 `7899ecfc…175c4149`). 패키지 안 `npm test`와 서버 안 새 game 이미지의 `npm test`가 각각 **307개 통과, 실패 0개**였습니다. CloudShell의 패키지·배포 스크립트 해시가 로컬과 같았습니다.
+- 열린 방 0개, 첫 화면만 열어 둔 접속 1~3명인 상태에서 사용자 확인 후 `--force`로 교체했습니다.
+- `JELLY_HTTP=200`, `PAINT_HTTP=200`, `DEPLOYED=5e7b751`, `ACCESS_RESTORED`(SSH 규칙 `lightsail-connect`·`lightsail-connect-ipv6`만 유지), `EXIT=0`을 확인했습니다. 공유 프록시는 재시작하지 않았습니다. 배포 후 `camp-paint`·`book`·`nature`·`iceman`은 200, `book-preview`는 `book`으로 302였습니다. `ai` 주소의 연결 실패는 이전 기록과 같습니다.
+- 운영의 `public` JS·CSS·HTML 17개가 커밋과 같습니다(이미지에서 빼는 검토용 시안 10개는 404). 운영에서 실제 경기는 열어 보지 않았습니다.
+- 로컬 `compose.yaml`의 커밋 안 된 `mem_limit: 768m`은 넣지 않았습니다. 운영은 512MiB 그대로입니다.
+- 백업은 `/opt/camp-jelly/backups/pre-5e7b751-20261223T045123.tar.gz`, 복구 이미지는 `camp-jelly-game:rollback-20261223T045123`입니다.
 
 #### 2026-12-22 배포 검증 (3357a3f, 관전 투표·상장, 움직이는 맵)
 
